@@ -213,7 +213,7 @@ func (z *zfsStorage) Create(s PoolSpec) (string, error) {
 		"-O", "encryption=aes-256-gcm", "-O", "keyformat=hex", "-O", "keylocation=file://" + runKeyFile,
 		"-O", "compression=lz4", "-O", "atime=off", "-O", "xattr=sa", "-O", "acltype=posixacl", "-O", "dnodesize=auto",
 		"-O", "setuid=off", "-O", "exec=off", "-O", "devices=off", "-O", "checksum=sha256",
-		"-O", "canmount=off", "-O", "mountpoint=" + z.mount, poolName}
+		"-O", "mountpoint=" + z.mount, poolName}
 	if err := z.withKey(key, func() error { _, err := zpool(append(args, vdevs...)...); return err }); err != nil {
 		return "", err
 	}
@@ -222,17 +222,12 @@ func (z *zfsStorage) Create(s PoolSpec) (string, error) {
 		return "", err
 	}
 	for _, a := range [][]string{
-		{"create", "-o", "canmount=off", "-o", "recordsize=1M", poolName + "/" + kindS3},
-		{"create", "-o", "canmount=off", "-o", "recordsize=128K", "-o", "snapdir=hidden", poolName + "/" + kindSMB},
-		{"create", "-o", "canmount=off", poolName + "/" + kindRecovery},
+		{"create", "-o", "recordsize=1M", poolName + "/" + kindS3},
+		{"create", "-o", "recordsize=128K", "-o", "snapdir=hidden", poolName + "/" + kindSMB},
+		{"create", poolName + "/" + kindRecovery},
 		{"create", "-o", "recordsize=16K", poolName + "/" + kindSystem},
 	} {
 		if _, err := zfs(a...); err != nil {
-			return "", err
-		}
-	}
-	for _, k := range []string{kindS3, kindSMB, kindRecovery} {
-		if err := os.MkdirAll(filepath.Join(z.mount, k), 0o755); err != nil {
 			return "", err
 		}
 	}

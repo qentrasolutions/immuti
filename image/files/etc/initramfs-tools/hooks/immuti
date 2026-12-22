@@ -1,0 +1,7 @@
+#!/bin/sh
+[ "$1" = prereqs ] && { echo; exit 0; }
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/sbin/veritysetup /sbin
+force_load dm_mod
+force_load dm_verity
+force_load squashfs

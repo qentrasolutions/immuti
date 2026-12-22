@@ -22,6 +22,7 @@ const usage = `usage: immuti <command> [flags]
   guard     privileged service: WORM, ZFS, Samba, clock, updates
   serve     unprivileged service: web console, REST API, S3
   console   local text console for the initial setup
+  health    check that both services answer
   bundle    create a signed update bundle
   keygen    create an update signing key
   version
@@ -65,6 +66,9 @@ func main() {
 	case "console":
 		fs.Parse(args)
 		err = tui.Run(ctx, *socket)
+	case "health":
+		fs.Parse(args)
+		err = app.Health(*socket)
 	case "bundle":
 		err = guard.BuildBundle(args)
 	case "keygen":

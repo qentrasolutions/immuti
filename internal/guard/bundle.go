@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,7 +19,16 @@ import (
 func Keygen(args []string) error {
 	fs := flag.NewFlagSet("keygen", flag.ExitOnError)
 	out := fs.String("out", "update.key", "private key file")
+	check := fs.String("check", "", "print the public key of an existing private key and exit")
 	fs.Parse(args)
+	if *check != "" {
+		k, err := loadKey(*check)
+		if err != nil {
+			return err
+		}
+		fmt.Println(base64.StdEncoding.EncodeToString(k.Public().(ed25519.PublicKey)))
+		return nil
+	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return err
@@ -47,13 +57,9 @@ func BuildBundle(args []string) error {
 	if _, ok := parseVersion(*ver); !ok {
 		return errf(CodeInvalid, "version must look like 1.2.3")
 	}
-	kb, err := os.ReadFile(*keyFile)
+	key, err := loadKey(*keyFile)
 	if err != nil {
 		return err
-	}
-	seed, err := base64.StdEncoding.DecodeString(string(trimNL(kb)))
-	if err != nil || len(seed) != ed25519.SeedSize {
-		return errf(CodeInvalid, "bad key file")
 	}
 	m := Manifest{Version: *ver, Product: "immuti"}
 	m.Files = map[string]struct {
@@ -77,7 +83,7 @@ func BuildBundle(args []string) error {
 		}{size, hex.EncodeToString(h.Sum(nil))}
 	}
 	raw, _ := json.Marshal(m)
-	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(ed25519.NewKeyFromSeed(seed), raw))
+	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(key, raw))
 	o, err := os.Create(*out)
 	if err != nil {
 		return err
@@ -108,6 +114,18 @@ func BuildBundle(args []string) error {
 		return err
 	}
 	return o.Close()
+}
+
+func loadKey(file string) (ed25519.PrivateKey, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	seed, err := base64.StdEncoding.DecodeString(string(trimNL(b)))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, errf(CodeInvalid, "bad key file")
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 func trimNL(b []byte) []byte {

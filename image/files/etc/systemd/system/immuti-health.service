@@ -1,0 +1,15 @@
+[Unit]
+Description=Confirm that this system version works
+After=immuti.service immuti-guard.service smbd.service
+Before=boot-complete.target
+Requires=immuti-guard.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/immuti/health
+TimeoutStartSec=20min
+
+[Install]
+RequiredBy=boot-complete.target
+WantedBy=multi-user.target

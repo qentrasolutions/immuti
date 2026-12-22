@@ -1,0 +1,25 @@
+[Unit]
+Description=Immuti local console on %I
+After=immuti-guard.service
+Conflicts=getty@%i.service serial-getty@%i.service
+ConditionPathExists=/dev/%I
+
+[Service]
+ExecStart=/usr/bin/immuti console
+StandardInput=tty-force
+StandardOutput=tty
+TTYPath=/dev/%I
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=3
+ProtectSystem=strict
+ReadWritePaths=/run/immuti
+ProtectHome=yes
+ProtectClock=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH CAP_NET_RAW CAP_FOWNER
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,48 @@
+abi <abi/4.0>,
+include <tunables/global>
+
+# Confines the network-facing process. It may create and read objects, but the
+# guard's state, the shares, block devices and all programs are out of reach.
+profile immuti-serve flags=(attach_disconnected) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/ssl_certs>
+
+  capability net_bind_service,
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network netlink raw,
+  network unix stream,
+
+  /usr/bin/immuti mr,
+  /run/immuti/guard.sock rw,
+  /run/immuti/reset-token rw,
+  owner /var/lib/immuti/app/** rwk,
+  /var/lib/immuti/app/ r,
+  /immuti/ r,
+  /immuti/s3/ r,
+  /immuti/s3/** rw,
+  /immuti/system/ r,
+  /immuti/system/app/ r,
+  /immuti/system/app/** rwk,
+  deny /immuti/smb/** rwklx,
+  deny /var/lib/immuti/guard/** rwklx,
+  @{PROC}/diskstats r,
+  @{PROC}/loadavg r,
+  @{PROC}/meminfo r,
+  @{PROC}/@{pid}/net/dev r,
+  @{PROC}/net/dev r,
+  @{PROC}/sys/net/core/somaxconn r,
+  @{PROC}/@{pid}/cgroup r,
+  @{PROC}/@{pid}/mountinfo r,
+  @{PROC}/@{pid}/limits r,
+  /sys/block/ r,
+  /sys/block/** r,
+  /sys/devices/** r,
+  /sys/class/net/ r,
+  /sys/class/net/** r,
+  /sys/fs/cgroup/** r,
+  /sys/kernel/mm/transparent_hugepage/hpage_pmd_size r,
+}

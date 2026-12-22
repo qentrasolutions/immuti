@@ -1,0 +1,18 @@
+#!/bin/sh
+# Opens the root partition through dm-verity. The hash is part of the signed
+# kernel image, so a changed block stops the system instead of being used.
+[ "$1" = prereqs ] && { echo; exit 0; }
+. /scripts/functions
+for a in $(cat /proc/cmdline); do
+	case $a in
+	immuti.slot=*) slot=${a#*=} ;;
+	immuti.hash=*) hash=${a#*=} ;;
+	immuti.off=*) off=${a#*=} ;;
+	esac
+done
+[ -n "$slot" ] && [ -n "$hash" ] || panic "immuti: incomplete kernel command line"
+dev=/dev/disk/by-partlabel/immuti-root-$slot
+i=0
+while [ ! -e "$dev" ] && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done
+veritysetup open "$dev" root "$dev" "$hash" --hash-offset="$off" --restart-on-corruption || panic "immuti: root partition is damaged"
+wait_for_udev 10

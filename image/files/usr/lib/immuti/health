@@ -1,0 +1,14 @@
+#!/bin/sh
+# Runs after every start. While a new version is on probation (its boot entry
+# still has a counter), a failed check restarts the machine. Once the counter
+# reaches zero, systemd-boot returns to the previous version.
+i=0
+while [ $i -lt 240 ]; do
+	if /usr/bin/immuti health; then exit 0; fi
+	i=$((i + 1)); sleep 2
+done
+if ls /efi/EFI/Linux/immuti_*+*.efi >/dev/null 2>&1; then
+	echo "health check failed while on probation, restarting"
+	systemctl --no-block reboot
+fi
+exit 1

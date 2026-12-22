@@ -1,0 +1,3 @@
+PARTLABEL=immuti-state /var ext4 nodev,nosuid,noexec,x-systemd.growfs,errors=panic 0 2
+PARTLABEL=immuti-esp /efi vfat umask=0077,nodev,nosuid,noexec 0 0
+tmpfs /tmp tmpfs nodev,nosuid,noexec,size=512M 0 0
