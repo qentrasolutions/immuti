@@ -45,15 +45,35 @@ func ds(kind, name string) string          { return poolName + "/" + kind + "/" 
 
 func (z *zfsStorage) keyFile() string { return filepath.Join(z.state, "pool.cred") }
 
-// saveKey wraps the pool key with systemd-creds, which uses the TPM2 when the
-// machine has one and a root-only host key otherwise.
+// saveKey stores the pool key for unattended starts. With a TPM2 it is sealed to
+// this machine, so stolen disks are unreadable. Without one it is a root-only
+// file on the system disk; then only the data disks alone are protected.
+//
+// The host key of systemd-creds is not used: it depends on the machine ID and
+// systemd deletes it when that changes.
 func (z *zfsStorage) saveKey(key string) error {
-	out, err := runIn(time.Minute, key, "systemd-creds", "encrypt", "--name=pool", "--with-key=auto", "-", "-")
-	if err != nil {
-		return err
+	out := key
+	if _, err := os.Stat("/dev/tpmrm0"); err == nil {
+		if out, err = runIn(time.Minute, key, "systemd-creds", "encrypt", "--name=pool", "--with-key=tpm2", "-", "-"); err != nil {
+			return err
+		}
 	}
 	return atomicWrite(z.keyFile(), []byte(out), 0o600)
 }
+
+func (z *zfsStorage) loadKey() (string, error) {
+	b, err := os.ReadFile(z.keyFile())
+	if err != nil {
+		return "", err
+	}
+	if k := strings.TrimSpace(string(b)); poolKeyRe.MatchString(k) {
+		return k, nil
+	}
+	out, err := runIn(time.Minute, string(b), "systemd-creds", "decrypt", "--name=pool", "-", "-")
+	return strings.TrimSpace(out), err
+}
+
+var poolKeyRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func (z *zfsStorage) withKey(key string, fn func() error) error {
 	if err := os.MkdirAll(filepath.Dir(runKeyFile), 0o755); err != nil {
@@ -80,15 +100,11 @@ func (z *zfsStorage) Open() error {
 			return err
 		}
 	}
-	b, err := os.ReadFile(z.keyFile())
+	key, err := z.loadKey()
 	if err != nil {
 		return err
 	}
-	key, err := runIn(time.Minute, string(b), "systemd-creds", "decrypt", "--name=pool", "-", "-")
-	if err != nil {
-		return err
-	}
-	return z.unlock(strings.TrimSpace(key))
+	return z.unlock(key)
 }
 
 func (z *zfsStorage) unlock(key string) error {

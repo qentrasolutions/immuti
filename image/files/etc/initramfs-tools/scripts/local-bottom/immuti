@@ -1,0 +1,21 @@
+#!/bin/sh
+# Gives every device its own machine ID that survives updates. The root image is
+# read-only and identical on all devices, so the ID lives on the state partition.
+[ "$1" = prereqs ] && { echo; exit 0; }
+s=/run/immuti-state
+mkdir -p $s
+if mount -t ext4 -o nodev,nosuid,noexec /dev/disk/by-partlabel/immuti-state $s; then
+	f=$s/lib/immuti/machine-id
+	id=
+	[ -f $f ] && read -r id <$f
+	if [ ${#id} -ne 32 ]; then
+		IFS=- read -r a b c d e </proc/sys/kernel/random/uuid
+		id=$a$b$c$d$e
+		mkdir -p $s/lib/immuti
+		echo "$id" >$f.new && sync && mv $f.new $f && sync
+	fi
+	umount $s
+	echo "$id" >/run/machine-id
+	chmod 444 /run/machine-id
+	mount -o bind /run/machine-id "${rootmnt}/etc/machine-id"
+fi

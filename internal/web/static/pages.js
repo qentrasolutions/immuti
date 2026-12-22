@@ -99,6 +99,7 @@ export async function storage(p) {
     if (!st.system.pool.exists) { if (!opt) await wizard(p); return; }
     const { pool } = st.system;
     const free = st.disks.filter((d) => !d.in_use && d.id);
+    if (!st.system.worm) return p.show(head('Speicher'), locked(p));
     p.show(
       head('Speicher', 'Der Pool ist verschlüsselt und repariert erkannte Fehler selbst aus der Parität.',
         can('storage') && btn('Konsistenz prüfen', async () => { try { await api('POST', '/pool/scrub'); toast('Prüfung gestartet'); } catch (e) { toast(e.message, true); } })),
@@ -115,6 +116,10 @@ export async function storage(p) {
         return null;
       })));
   }
+  const locked = (p) => panel('Pool ist gesperrt', null,
+    h('p', null, 'Der Schlüssel auf diesem Gerät ist nicht mehr lesbar, zum Beispiel nach einem Tausch des Mainboards. Alle Daten sind vorhanden und bleiben gesperrt. Zum Öffnen wird der Wiederherstellungsschlüssel gebraucht, der beim Anlegen angezeigt wurde.'),
+    can('storage') && btn('Pool entsperren', () => dialog('Pool entsperren', field('Wiederherstellungsschlüssel', input('key', '', { required: true, autocomplete: 'off' }), '64 Zeichen'),
+      { ok: 'Entsperren', submit: async (f) => { await api('POST', '/pool/import', { key: f.get('key') }); toast('Pool ist entsperrt'); p.reload(); } }), 'primary'));
   const replace = (v, free) => dialog('Datenträger ersetzen', free.length
     ? [h('p', null, 'Der Inhalt wird aus der Parität auf den neuen Datenträger übertragen. Der Pool bleibt dabei nutzbar.'), field('Neuer Datenträger', select('new', free[0].id, Object.fromEntries(free.map((d) => [d.id, `${base(d.id)} (${bytes(d.size)})`]))), 'Alle Daten auf dem neuen Datenträger werden überschrieben.')]
     : h('p', null, 'Es ist kein freier Datenträger vorhanden. Bitte zuerst einen neuen einbauen, er erscheint nach wenigen Sekunden.'),
@@ -336,7 +341,7 @@ export async function audit(p) {
     }
     const r = await get(`/audit?limit=100&severity=${sev}&text=${encodeURIComponent(text)}${before ? '&before=' + before : ''}`);
     rows = before ? rows.concat(r) : r;
-    fill(list, table(['Zeit', 'Schwere', 'Ereignis', 'Wer', 'Quelle'], rows.map((e) => [h('span', { class: 'small' }, date(e.time)), sevTag(e.severity), e.msg, e.actor || '–', e.source ? h('code', null, e.source) : '–']), 'Keine passenden Ereignisse.'),
+    fill(list, table(['Zeit', 'Schwere', 'Ereignis', 'Wer', 'Quelle'], rows.map((e) => [h('span', { class: 'small' }, date(e.time)), sevTag(e.severity), e.msg, e.actor || '–', e.source ? h('code', { class: 'nowrap' }, e.source) : '–']), 'Keine passenden Ereignisse.'),
       r.length === 100 && btn('Ältere laden', () => load(rows.at(-1).seq)));
   }
   const run = () => load().catch((e) => fill(list, h('p', { class: 'err' }, e.message)));

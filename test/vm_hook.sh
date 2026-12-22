@@ -19,3 +19,7 @@ Restart=always
 WantedBy=sysinit.target
 EOF
 chroot "$1" systemctl enable -q test-shell
+# BREAK=1 builds a version that never reports itself healthy, to test rollback.
+if [ "${BREAK:-}" = 1 ]; then
+	printf '#!/bin/sh\necho "broken on purpose"\nexec /usr/bin/systemctl reboot\n' >"$1/usr/lib/immuti/health"
+fi

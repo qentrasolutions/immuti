@@ -18,10 +18,12 @@ NoNewPrivileges=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
+# RestrictSUIDSGID= is missing on purpose: it blocks openat2, which the guard
+# needs to keep paths below the pool.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 SystemCallArchitectures=native
-UMask=0077
+# Every file gets an explicit mode in the code.
+UMask=0022
 
 [Install]
 WantedBy=multi-user.target

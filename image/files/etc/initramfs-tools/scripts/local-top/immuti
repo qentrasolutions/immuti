@@ -14,5 +14,6 @@ done
 dev=/dev/disk/by-partlabel/immuti-root-$slot
 i=0
 while [ ! -e "$dev" ] && [ $i -lt 120 ]; do sleep 1; i=$((i + 1)); done
-veritysetup open "$dev" root "$dev" "$hash" --hash-offset="$off" --restart-on-corruption || panic "immuti: root partition is damaged"
+# No dm udev rules in here: without this the tool waits for udev forever.
+DM_DISABLE_UDEV=1 veritysetup open "$dev" root "$dev" "$hash" --hash-offset="$off" --restart-on-corruption || panic "immuti: root partition is damaged"
 wait_for_udev 10

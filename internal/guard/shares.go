@@ -83,6 +83,9 @@ func (s *Shares) save() error {
 func (s *Shares) adopt() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.st.Shares) > 0 {
+		return nil // this system was only unlocked, its own state is complete
+	}
 	b, err := os.ReadFile(filepath.Join(s.mount, kindSystem, "shares.json"))
 	if os.IsNotExist(err) {
 		return nil

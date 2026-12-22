@@ -31,41 +31,34 @@ clean_root() {
 }
 trap unmounts EXIT
 
-# --- base system, cached between builds ---
+# --- base system, always fresh so that it has the current security updates ---
 clean_root
-if [ ! -f "$OUT/base.tar.zst" ]; then
-	debootstrap --variant=minbase --components=main,universe noble "$R" "$MIRROR"
-	cat >"$R/etc/apt/sources.list" <<EOF
+debootstrap --variant=minbase --components=main,universe noble "$R" "$MIRROR"
+cat >"$R/etc/apt/sources.list" <<EOF
 deb $MIRROR noble main universe
 deb $MIRROR noble-updates main universe
 deb $MIRROR noble-security main universe
 EOF
-	printf '#!/bin/sh\nexit 101\n' >"$R/usr/sbin/policy-rc.d"
-	chmod +x "$R/usr/sbin/policy-rc.d"
-	mounts
-	cp /etc/resolv.conf "$R/etc/resolv.conf"
-	export DEBIAN_FRONTEND=noninteractive
-	chroot "$R" apt-get update -q
-	KV=$(chroot "$R" apt-cache depends linux-image-generic | sed -n 's/.*Depends: linux-image-\([0-9].*\)/\1/p' | head -1)
-	FW=
-	[ "${FIRMWARE:-1}" = 1 ] && FW="linux-firmware intel-microcode amd64-microcode"
-	# shellcheck disable=SC2086
-	chroot "$R" apt-get install -y -q --no-install-recommends \
-		"linux-image-$KV" "linux-modules-extra-$KV" $FW initramfs-tools zstd \
-		systemd systemd-sysv systemd-resolved systemd-boot udev dbus kmod \
-		zfsutils-linux zfs-zed samba samba-vfs-modules smartmontools chrony nftables \
-		libnss-extrausers cryptsetup-bin apparmor ca-certificates tzdata \
-		libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0t64 \
-		iproute2 iputils-ping e2fsprogs dosfstools attr
-	chroot "$R" apt-get dist-upgrade -y -q
-	chroot "$R" apt-get clean
-	unmounts
-	tar -C "$R" --xattrs --acls -cf - . | zstd -q -T0 -3 >"$OUT/base.tar.zst.tmp"
-	mv "$OUT/base.tar.zst.tmp" "$OUT/base.tar.zst"
-else
-	mkdir "$R"
-	zstd -dc "$OUT/base.tar.zst" | tar -C "$R" --xattrs --acls -xpf -
-fi
+printf '#!/bin/sh\nexit 101\n' >"$R/usr/sbin/policy-rc.d"
+chmod +x "$R/usr/sbin/policy-rc.d"
+mounts
+cp /etc/resolv.conf "$R/etc/resolv.conf"
+export DEBIAN_FRONTEND=noninteractive
+chroot "$R" apt-get update -q
+KV=$(chroot "$R" apt-cache depends linux-image-generic | sed -n 's/.*Depends: linux-image-\([0-9].*\)/\1/p' | head -1)
+FW=
+[ "${FIRMWARE:-1}" = 1 ] && FW="linux-firmware intel-microcode amd64-microcode"
+# shellcheck disable=SC2086
+chroot "$R" apt-get install -y -q --no-install-recommends \
+	"linux-image-$KV" "linux-modules-extra-$KV" $FW initramfs-tools zstd \
+	systemd systemd-sysv systemd-resolved systemd-boot udev dbus kmod \
+	zfsutils-linux zfs-zed samba samba-vfs-modules smartmontools chrony nftables \
+	libnss-extrausers cryptsetup-bin apparmor ca-certificates tzdata \
+	libtss2-esys-3.0.2-0t64 libtss2-rc0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0t64 \
+	iproute2 iputils-ping e2fsprogs dosfstools attr
+chroot "$R" apt-get dist-upgrade -y -q
+chroot "$R" apt-get clean
+unmounts
 
 # --- our software and configuration ---
 (cd "$SRC" && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$R/usr/bin/immuti" ./cmd/immuti)
@@ -88,7 +81,8 @@ EOF
 ln -s ../usr/lib/os-release "$R/etc/os-release"
 ln -sf /var/lib/immuti/guard/samba/smb.conf "$R/etc/samba/smb.conf"
 ln -sf /run/systemd/resolve/stub-resolv.conf "$R/etc/resolv.conf"
-: >"$R/etc/machine-id"
+: >"$R/etc/machine-id" # set per device in the initramfs, see local-bottom/immuti
+rm -f "$R/var/lib/dbus/machine-id"
 echo immuti >"$R/etc/hostname"
 printf '127.0.0.1 localhost immuti\n::1 localhost\n' >"$R/etc/hosts"
 
@@ -98,7 +92,7 @@ for u in getty@.service serial-getty@.service autovt@.service console-getty.serv
 	nmbd.service samba-ad-dc.service winbind.service samba.service \
 	zfs-import-cache.service zfs-import-scan.service zfs-mount.service zfs-share.service zfs-volume-wait.service zfs-load-key.service \
 	apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer fstrim.timer e2scrub_all.timer e2scrub_reap.service motd-news.timer \
-	systemd-timesyncd.service systemd-networkd-wait-online.service systemd-firstboot.service; do
+	systemd-machine-id-commit.service systemd-timesyncd.service systemd-networkd-wait-online.service systemd-firstboot.service; do
 	ln -sf /dev/null "$R/etc/systemd/system/$u"
 done
 cat >"$R/etc/systemd/system/emergency.service" <<'EOF'
@@ -138,6 +132,8 @@ rm -rf "${R:?}"/boot/* "${R:?}"/tmp/* "${R:?}"/var/log/*
 rm -rf "${R:?}/var/lib/apt" "${R:?}/var/lib/dpkg" "${R:?}/var/cache/apt" "${R:?}/var/cache/debconf"
 rm -rf "${R:?}/usr/share/doc" "${R:?}/usr/share/man" "${R:?}/usr/share/info" "${R:?}/usr/share/locale" "${R:?}/etc/apt"
 rm -f "${R:?}/usr/sbin/policy-rc.d" "${R:?}/usr/bin/apt" "${R:?}/usr/bin/apt-get" "${R:?}/usr/bin/dpkg"
+# Interpreters are only dependencies of maintenance scripts; an intruder must not find them.
+rm -rf "${R:?}"/usr/lib/python3* "${R:?}"/usr/bin/python3* "${R:?}"/usr/share/python3* "${R:?}"/usr/bin/perl* "${R:?}/usr/share/perl" "${R:?}/usr/share/perl5"
 
 # --- root image with integrity tree ---
 rm -f "$OUT/root.img"

@@ -152,7 +152,7 @@ table inet immuti {
 		icmpv6 type { echo-request, destination-unreachable, packet-too-big, time-exceeded, nd-neighbor-solicit, nd-neighbor-advert, nd-router-advert } accept
 		udp sport 67 udp dport 68 accept
 		udp sport 547 udp dport 546 accept
-		` + web + ` ct state new add @webflood { ip saddr limit rate over 300/minute } drop
+		` + web + ` ct state new add @webflood { ip saddr limit rate over 300/minute burst 100 packets } drop
 		` + web + ` accept
 		` + data + ` accept
 	}

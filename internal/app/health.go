@@ -2,6 +2,7 @@ package app
 
 import (
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -18,6 +19,9 @@ func Health(socket string) error {
 	}
 	if st.Pool.State == "UNAVAIL" {
 		return fmt.Errorf("pool: %s", st.Pool.StatusMsg)
+	}
+	if st.Pool.Exists && !st.WORM {
+		return errors.New("WORM protection is not active")
 	}
 	// Local liveness probe; the certificate may be issued for another name.
 	c := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}

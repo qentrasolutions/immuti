@@ -6,14 +6,19 @@ import datetime as dt, hashlib, io, json, os, subprocess, sys, tempfile, time, w
 import boto3, botocore
 from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
-from imt import Api, refused, totp
+from imt import Api, refused, signed_in, totp
 
 warnings.filterwarnings("ignore")
 host, web, s3p, code = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
-api = Api(host, web)
-secret = api.setup(code)
-if len(sys.argv) > 5:
-    json.dump({"secret": secret, "cookie": api.cookie}, open(sys.argv[5], "w"))
+cred = sys.argv[5] if len(sys.argv) > 5 else None
+if cred and os.path.exists(cred):  # already set up, e.g. by vm_setup.py
+    api = signed_in(host, web, cred)
+    secret = json.load(open(cred))["secret"]
+else:
+    api = Api(host, web)
+    secret = api.setup(code)
+    if cred:
+        json.dump({"secret": secret, "cookie": api.cookie}, open(cred, "w"))
 ok = 0
 
 

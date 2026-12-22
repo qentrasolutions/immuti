@@ -3,6 +3,7 @@ package guard
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +39,47 @@ func NewSealer(root string, gid int, now func() time.Time) (*Sealer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Sealer{root: root, fd: fd, now: now, owner: gid}, nil
+	s := &Sealer{root: root, fd: fd, now: now, owner: gid}
+	if err := s.selfTest(); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("WORM-Selbsttest: %w", err)
+	}
+	return s, nil
+}
+
+// selfTest seals a file and checks that even root cannot change it. The guard
+// must not accept data when kernel, filesystem or sandbox do not enforce this.
+func (s *Sealer) selfTest() error {
+	const name = ".selftest"
+	p := filepath.Join(s.root, name)
+	if f, err := os.Open(p); err == nil { // left over from a crash
+		setFlag(int(f.Fd()), flagImmutable, false)
+		f.Close()
+		os.Remove(p)
+	}
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+		return err
+	}
+	err := s.Seal([]string{name}, Retention{})
+	if err == nil && os.Remove(p) == nil {
+		return errors.New("versiegelte Datei ließ sich löschen")
+	}
+	if f, e := os.Open(p); e == nil {
+		if err == nil {
+			_, sealed, e := readRetention(int(f.Fd()))
+			if e != nil || !sealed {
+				err = errors.New("Aufbewahrungsdatensatz fehlt")
+			}
+		}
+		if e := setFlag(int(f.Fd()), flagImmutable, false); err == nil {
+			err = e
+		}
+		f.Close()
+	}
+	if e := os.Remove(p); err == nil {
+		err = e
+	}
+	return err
 }
 
 func (s *Sealer) Close() { unix.Close(s.fd) }

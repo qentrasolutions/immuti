@@ -893,6 +893,7 @@ func (a *App) routes(on routeFn) {
 	})
 	on("POST /api/v1/update", security, func(c call) (any, error) {
 		v, err := a.guard.Update(c.actor(), c.r.Body)
+		a.refresh()
 		return map[string]string{"version": v}, err
 	})
 	on("POST /api/v1/power/{name}", admins, func(c call) (any, error) {

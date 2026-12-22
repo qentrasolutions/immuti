@@ -47,6 +47,29 @@ class Api:
         return e["secret"]
 
 
+def signed_in(host, port, credfile, user="admin", password="Test-Kennwort-2026"):
+    """Returns an Api using the saved session; signs in again when it has ended."""
+    api, cred = Api(host, port), json.load(open(credfile))
+    api.cookie = cred["cookie"]
+    try:
+        api("GET", "/status")
+        return api
+    except ApiError as e:
+        if e.status != 401:
+            raise
+    for last in (False, True):
+        try:
+            api("POST", "/login", {"user": user, "password": password, "code": totp(cred["secret"])})
+            break
+        except ApiError:
+            if last:
+                raise
+            time.sleep(30 - time.time() % 30 + 1)  # a code works only once
+    cred["cookie"] = api.cookie
+    json.dump(cred, open(credfile, "w"))
+    return api
+
+
 def refused(fn, *codes):
     """Runs fn and returns the error code; fails if the call succeeds."""
     try:

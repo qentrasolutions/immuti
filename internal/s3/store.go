@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -176,14 +177,84 @@ func OpenStore(root, dir string, worm WORM) (*Store, error) {
 			return nil, err
 		}
 	}
-	return s, s.scan([]byte("b/"), func(_, v []byte) error {
+	if err := s.scan([]byte("b/"), func(_, v []byte) error {
 		var b Bucket
 		if err := json.Unmarshal(v, &b); err != nil {
 			return err
 		}
 		s.buckets[b.Name] = &b
 		return nil
-	})
+	}); err != nil {
+		return nil, err
+	}
+	return s, s.recover()
+}
+
+// An intent marks a version file from its creation until it is in the index.
+// Without it, a crash in between would leave a file nobody knows about.
+func intentKey(bucket, id string) []byte { return []byte("i/" + bucket + "\x00" + id) }
+
+// recover finishes or discards uploads that a crash interrupted. A file that
+// cannot be handled now, for example because the pool is full, keeps its intent.
+func (s *Store) recover() error {
+	var todo [][2]string
+	if err := s.scan([]byte("i/"), func(k, _ []byte) error {
+		b, id, _ := strings.Cut(string(k[2:]), "\x00")
+		todo = append(todo, [2]string{b, id})
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, t := range todo {
+		if err := s.finish(t[0], t[1]); err != nil {
+			log.Printf("recover %s/%s: %v", t[0], t[1], err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) finish(bucket, id string) error {
+	p := s.path(bucket, verFile(id))
+	b := s.buckets[bucket]
+	if b == nil || unsealed(p) {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return s.db.Delete(intentKey(bucket, id), pebble.NoSync)
+	}
+	// Sealing had begun, so the file may be locked already: finish the job.
+	v, err := readTrailer(p)
+	if err != nil {
+		return err
+	}
+	if err := s.sealVersion(*b, v); err != nil {
+		return err
+	}
+	return s.index(*b, v, s.dropUpload(bucket, v))
+}
+
+// unsealed reports whether the guard has not taken over the file; also true
+// when it does not exist.
+func unsealed(p string) bool {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid() && fi.Mode()&0o200 != 0
+}
+
+// dropUpload returns the index changes that end the multipart upload of v.
+func (s *Store) dropUpload(bucket string, v *Version) func(*pebble.Batch) {
+	if len(v.Parts) == 0 {
+		return nil
+	}
+	id, _, _ := strings.Cut(filepath.Base(v.Parts[0].File), ".")
+	return func(batch *pebble.Batch) {
+		batch.Delete(upKey(bucket, v.Key, id), nil)
+		pre := []byte("p/" + id + "\x00")
+		batch.DeleteRange(pre, upper(pre), nil)
+	}
 }
 
 type quiet struct{}
@@ -474,6 +545,9 @@ func (s *Store) rel(bucket string, v *Version) []string {
 // validates digests and fills in the ETag; an error discards the data.
 func (s *Store) Put(b Bucket, v *Version, body io.Reader, finish func(size int64) error) error {
 	v.ID, v.Time, v.Null = newID(time.Now()), time.Now().UTC(), b.Versioning != "Enabled"
+	if err := s.db.Set(intentKey(b.Name, v.ID), nil, pebble.NoSync); err != nil {
+		return err
+	}
 	f, err := s.create(b.Name, verFile(v.ID))
 	if err != nil {
 		return err
@@ -481,8 +555,8 @@ func (s *Store) Put(b Bucket, v *Version, body io.Reader, finish func(size int64
 	keep := false
 	defer func() {
 		f.Close()
-		if !keep {
-			os.Remove(f.Name())
+		if !keep && os.Remove(f.Name()) == nil {
+			s.db.Delete(intentKey(b.Name, v.ID), pebble.NoSync)
 		}
 	}()
 	if body != nil {
@@ -504,7 +578,7 @@ func (s *Store) Put(b Bucket, v *Version, body io.Reader, finish func(size int64
 	}
 	if err := s.commit(b, v, nil); err != nil {
 		if guard.IsCode(err, guard.CodeInternal) {
-			keep = true // state unknown; the file may already be sealed
+			keep = !unsealed(f.Name()) // else recover() decides at the next start
 		}
 		return err
 	}
@@ -531,6 +605,7 @@ func (s *Store) index(b Bucket, v *Version, extra func(*pebble.Batch)) error {
 	batch := s.db.NewBatch()
 	j, _ := json.Marshal(v)
 	batch.Set(objKey(b.Name, v), j, nil)
+	batch.Delete(intentKey(b.Name, v.ID), nil)
 	objs, size := int64(1), v.Size
 	var old []*Version
 	if v.Null {
@@ -868,6 +943,9 @@ func (s *Store) Complete(b Bucket, u *Upload, v *Version) error {
 		return err
 	}
 	v.ID, v.Time, v.Null = newID(time.Now()), time.Now().UTC(), b.Versioning != "Enabled"
+	if err := s.db.Set(intentKey(b.Name, v.ID), nil, pebble.NoSync); err != nil {
+		return err
+	}
 	f, err := s.create(b.Name, verFile(v.ID))
 	if err != nil {
 		return err
@@ -882,15 +960,13 @@ func (s *Store) Complete(b Bucket, u *Upload, v *Version) error {
 		return err
 	}
 	if err := s.sealVersion(b, v); err != nil {
+		if unsealed(f.Name()) {
+			os.Remove(f.Name())
+		}
 		return err
 	}
 	defer s.lock(b.Name, v.Key)()
-	if err := s.index(b, v, func(batch *pebble.Batch) {
-		batch.Delete(upKey(b.Name, u.Key, u.ID), nil)
-		for _, p := range all {
-			batch.Delete(partKey(u.ID, p.Num), nil)
-		}
-	}); err != nil {
+	if err := s.index(b, v, s.dropUpload(b.Name, v)); err != nil {
 		return err
 	}
 	used := map[string]bool{}
@@ -1114,9 +1190,13 @@ func (s *Store) rebuild() error {
 			if err != nil || d.IsDir() {
 				return err
 			}
+			if unsealed(p) {
+				os.Remove(p) // interrupted upload, never acknowledged
+				return nil
+			}
 			v, err := readTrailer(p)
 			if err != nil || v.ID != filepath.Base(p) {
-				return nil // interrupted upload, never acknowledged
+				return nil
 			}
 			var r guard.InspectResp
 			if err := s.worm.Call("Inspect", guard.SealReq{Paths: []string{name + "/" + verFile(v.ID)}}, &r); err != nil {
@@ -1141,6 +1221,13 @@ func (s *Store) rebuild() error {
 		if err != nil {
 			return err
 		}
+		// Open multipart uploads were only in the lost index.
+		filepath.WalkDir(filepath.Join(s.root, name, "p"), func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && unsealed(p) {
+				os.Remove(p)
+			}
+			return nil
+		})
 		if err := s.db.Merge([]byte("s/"+name), encStats(objs, size), pebble.NoSync); err != nil {
 			return err
 		}

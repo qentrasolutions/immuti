@@ -3,13 +3,12 @@
 usage: smb_test.py HOST WEBPORT CREDFILE [SMBPORT]
 CREDFILE is written by s3_test.py.
 """
-import json, os, subprocess, sys, tempfile, time
-from imt import Api, refused
+import os, subprocess, sys, tempfile, time
+from imt import refused, signed_in
 
 host, web = sys.argv[1], int(sys.argv[2])
 port = sys.argv[4] if len(sys.argv) > 4 else "445"
-api = Api(host, web)
-api.cookie = json.load(open(sys.argv[3]))["cookie"]
+api = signed_in(host, web, sys.argv[3])
 ok = 0
 
 

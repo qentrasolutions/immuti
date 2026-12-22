@@ -52,6 +52,9 @@ func conditions(st guard.SystemStatus, disks []guard.Disk, c AlertConfig) map[st
 	if p.Exists && p.State != "ONLINE" {
 		add("pool", "critical", "Speicherpool ist %s", p.State)
 	}
+	if p.Exists && !st.WORM {
+		add("locked", "critical", "Speicherpool ist gesperrt. Bitte unter Speicher mit dem Wiederherstellungsschlüssel entsperren")
+	}
 	for _, v := range p.Vdevs {
 		if !v.Leaf {
 			continue

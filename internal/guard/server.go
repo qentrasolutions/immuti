@@ -97,6 +97,7 @@ func New(cfg Config) (*Guard, error) {
 	if g.pool.Exists {
 		if err := g.attach(); err != nil {
 			log.Printf("attach: %v", err)
+			g.audit.Append(Event{Kind: "worm.failed", Severity: "critical", Actor: "system", Msg: "WORM-Schutz ist nicht aktiv, S3 nimmt keine Daten an: " + err.Error()})
 		}
 	}
 	return g, nil
@@ -193,9 +194,9 @@ func (g *Guard) handlers() map[string]handler {
 		"Status": h(func(none) (SystemStatus, error) {
 			host, _ := os.Hostname()
 			g.mu.Lock()
-			p := g.pool
+			p, worm := g.pool, g.seal != nil
 			g.mu.Unlock()
-			return SystemStatus{Version: g.cfg.Version, Hostname: host, Pool: p, Clock: g.clock.Status(), Update: g.upd.status(),
+			return SystemStatus{WORM: worm, Version: g.cfg.Version, Hostname: host, Pool: p, Clock: g.clock.Status(), Update: g.upd.status(),
 				Dev: g.cfg.Dev, Uptime: int64(g.clock.boottime().Seconds())}, nil
 		}),
 		"Now": h(func(none) (ClockStatus, error) {
@@ -446,6 +447,8 @@ func (g *Guard) Serve(ctx context.Context) error {
 		m, err := g.upd.install(r.Body)
 		if err != nil {
 			g.audit.Append(Event{Kind: "update.rejected", Severity: "warning", Actor: actor, Msg: "Update abgelehnt: " + err.Error()})
+			// Clients see the reason only when their upload was read to the end.
+			io.CopyN(io.Discard, r.Body, 8<<30)
 			writeErr(w, err)
 			return
 		}
