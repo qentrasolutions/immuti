@@ -8,6 +8,7 @@ gesperrten ZFS-Snapshots für Windows Server Backup. Ein signiertes Image enthä
 | [Installation](docs/installation.md) | Image bauen, aufspielen, einrichten |
 | [Betrieb](docs/betrieb.md) | Backup-Programme anbinden, Plattentausch, Updates, Notfälle |
 | [Architektur](docs/architektur.md) | Aufbau, Schutzmechanismen, Grenzen des Schutzes |
+| [Test mit Hyper-V](docs/test-windows-hyper-v.md) | Test-VM anlegen, Windows Server Backup prüfen |
 | [Abnahme](docs/abnahme.md) | Pflichtenheft Punkt für Punkt: umgesetzt, geprüft, offen |
 
 ## Entwickeln

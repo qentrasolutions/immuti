@@ -34,6 +34,7 @@ type Config struct {
 
 // Guard is the privileged service.
 type Guard struct {
+	notice string
 	cfg    Config
 	clock  *Clock
 	audit  *Audit
@@ -92,6 +93,9 @@ func New(cfg Config) (*Guard, error) {
 	smb := &samba{dir: filepath.Join(cfg.State, "samba"), extra: cfg.Extra, mount: cfg.Mount}
 	if g.shares, err = newShares(filepath.Join(cfg.State, "shares.json"), g.store, smb, g.clock, g.audit, cfg.Mount); err != nil {
 		return nil, err
+	}
+	if b, err := os.ReadFile("/usr/share/immuti/notice"); err == nil {
+		g.notice = strings.TrimSpace(string(b))
 	}
 	g.refreshPool()
 	if g.pool.Exists {
@@ -196,7 +200,7 @@ func (g *Guard) handlers() map[string]handler {
 			g.mu.Lock()
 			p, worm := g.pool, g.seal != nil
 			g.mu.Unlock()
-			return SystemStatus{WORM: worm, Version: g.cfg.Version, Hostname: host, Pool: p, Clock: g.clock.Status(), Update: g.upd.status(),
+			return SystemStatus{WORM: worm, Notice: g.notice, Version: g.cfg.Version, Hostname: host, Pool: p, Clock: g.clock.Status(), Update: g.upd.status(),
 				Dev: g.cfg.Dev, Uptime: int64(g.clock.boottime().Seconds())}, nil
 		}),
 		"Now": h(func(none) (ClockStatus, error) {

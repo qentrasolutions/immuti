@@ -65,6 +65,9 @@ func diskName(p string) string { return strings.TrimSuffix(filepath.Base(p), "-p
 func conditions(st guard.SystemStatus, disks []guard.Disk, c AlertConfig) map[string]Alert {
 	m := map[string]Alert{}
 	add := func(id, sev, f string, a ...any) { m[id] = Alert{ID: id, Severity: sev, Msg: fmt.Sprintf(f, a...)} }
+	if st.Notice != "" {
+		add("notice", "warning", "%s", st.Notice)
+	}
 	p := st.Pool
 	if p.Exists && p.State != "ONLINE" {
 		add("pool", "critical", "Speicherpool ist %s", stateText(p.State))
