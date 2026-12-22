@@ -258,6 +258,7 @@ config:
 	    replacing-2                   DEGRADED     0     0     0
 	      1234567890                  UNAVAIL      0     0     0  was /dev/disk/by-id/virtio-d2-part1
 	      /dev/disk/by-id/virtio-d5-part1  ONLINE       0     0     0  (resilvering)
+	    /dev/disk/by-id/virtio-d3-part1  ONLINE       0     0     0
 	logs
 	  /dev/disk/by-id/nvme-a-part1    ONLINE       0     0     0
 	spares
@@ -272,10 +273,13 @@ errors: No known data errors
 	var got []string
 	for _, v := range st.Vdevs {
 		if v.Leaf {
+			if (v.Role == "data") != (v.Group == "raidz2-0") {
+				t.Errorf("%s is in group %q", v.Name, v.Group)
+			}
 			got = append(got, v.Role+":"+filepath.Base(v.Name)+":"+v.State)
 		}
 	}
-	want := "data:virtio-d0-part1:ONLINE data:virtio-d1-part1:REMOVED data:1234567890:UNAVAIL data:virtio-d5-part1:ONLINE logs:nvme-a-part1:ONLINE spares:virtio-d9-part1:AVAIL"
+	want := "data:virtio-d0-part1:ONLINE data:virtio-d1-part1:REMOVED data:1234567890:UNAVAIL data:virtio-d5-part1:ONLINE data:virtio-d3-part1:ONLINE logs:nvme-a-part1:ONLINE spares:virtio-d9-part1:AVAIL"
 	if strings.Join(got, " ") != want {
 		t.Errorf("got  %s\nwant %s", strings.Join(got, " "), want)
 	}

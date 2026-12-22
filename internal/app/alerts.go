@@ -14,6 +14,7 @@ import (
 	"net/smtp"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -44,13 +45,29 @@ func (a *alerts) list() []Alert {
 	return out
 }
 
+// stateText translates ZFS states for people who do not know ZFS.
+func stateText(s string) string {
+	if t := map[string]string{
+		"DEGRADED": "eingeschränkt",
+		"FAULTED":  "ausgefallen",
+		"OFFLINE":  "abgeschaltet",
+		"REMOVED":  "entfernt",
+		"UNAVAIL":  "nicht erreichbar",
+	}[s]; t != "" {
+		return t + " (" + s + ")"
+	}
+	return s
+}
+
+func diskName(p string) string { return strings.TrimSuffix(filepath.Base(p), "-part1") }
+
 // conditions derives all present alert conditions.
 func conditions(st guard.SystemStatus, disks []guard.Disk, c AlertConfig) map[string]Alert {
 	m := map[string]Alert{}
 	add := func(id, sev, f string, a ...any) { m[id] = Alert{ID: id, Severity: sev, Msg: fmt.Sprintf(f, a...)} }
 	p := st.Pool
 	if p.Exists && p.State != "ONLINE" {
-		add("pool", "critical", "Speicherpool ist %s", p.State)
+		add("pool", "critical", "Speicherpool ist %s", stateText(p.State))
 	}
 	if p.Exists && !st.WORM {
 		add("locked", "critical", "Speicherpool ist gesperrt. Bitte unter Speicher mit dem Wiederherstellungsschlüssel entsperren")
@@ -62,10 +79,10 @@ func conditions(st guard.SystemStatus, disks []guard.Disk, c AlertConfig) map[st
 		switch v.State {
 		case "ONLINE", "AVAIL", "INUSE":
 			if n := v.Read + v.Write + v.Cksum; n > 0 {
-				add("vdev-err-"+v.Name, "warning", "Datenträger %s meldet %d Fehler", v.Name, n)
+				add("vdev-err-"+v.Name, "warning", "Datenträger %s meldet %d Fehler", diskName(v.Name), n)
 			}
 		default:
-			add("vdev-"+v.Name, "critical", "Datenträger %s ist %s", v.Name, v.State)
+			add("vdev-"+v.Name, "critical", "Datenträger %s ist %s", diskName(v.Name), stateText(v.State))
 		}
 	}
 	if p.Size > 0 {

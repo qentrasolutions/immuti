@@ -262,6 +262,11 @@ func (z *zfsStorage) Import(key string) error {
 			return err
 		}
 	}
+	if st, err := zfs("get", "-H", "-o", "value", "keystatus", poolName); err == nil && strings.TrimSpace(st) == "unavailable" {
+		if z.withKey(key, func() error { _, err := zfs("load-key", "-n", poolName); return err }) != nil {
+			return errf(CodeInvalid, "Dieser Wiederherstellungsschlüssel gehört nicht zu diesem Pool")
+		}
+	}
 	if err := z.unlock(key); err != nil {
 		return err
 	}
@@ -398,10 +403,14 @@ func parseStatus(out string) PoolStatus {
 			rest = rest[3:]
 		}
 		v.Note = strings.Join(rest, " ")
-		if groupRe.MatchString(v.Name) {
-			group = v.Name
-		} else {
+		// The group is the outermost one; "spare-1" and "replacing-2" are inside it.
+		if depth <= 1 {
+			group = ""
+		}
+		if !groupRe.MatchString(v.Name) {
 			v.Leaf, v.Group = true, group
+		} else if depth <= 1 {
+			group = v.Name
 		}
 		st.Vdevs = append(st.Vdevs, v)
 	}
