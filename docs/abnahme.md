@@ -26,6 +26,10 @@ Das Produktions-Image ohne Testzugang startet, bietet auf der zweiten seriellen 
 SMB-Prüfungen ebenfalls. Die Prüfungen mit Root-Befehlen, Plattenausfall und Updates liefen auf Test-Images mit zusätzlicher Root-Shell;
 danach kamen nur noch Anzeigetexte und die Fehlermeldung bei falschem Wiederherstellungsschlüssel dazu.
 
+**Version 1.1.0 (01.01.2027):** Geführte Einrichtung, TLS 1.2 auf Wunsch, Zertifikat und Aufräumen alter Versionen sind dazugekommen.
+Im fertigen Image in QEMU bestand `connect_test.py` alle 17 Prüfungen, darunter Restic 0.20.0 und Kopia 0.23.1. Das Aufräumen nach
+Fristende prüft ein Go-Test mit vorgestellter Uhr. Die übrigen Abnahmeprüfungen wurden mit 1.1.0 nicht wiederholt.
+
 ## Anforderungen
 
 | Nr. | Stand |
