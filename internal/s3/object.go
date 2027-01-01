@@ -506,6 +506,9 @@ func (s *Server) getObject(r *req, id string) error {
 }
 
 func (s *Server) deleteObject(r *req, id string) error {
+	if !r.mayDelete(id) {
+		return errPurge
+	}
 	v, err := s.Store.Delete(r.b, r.key, id, r.a.key.Access)
 	if err == ErrNoKey || err == ErrNoVersion {
 		return r.empty(204)

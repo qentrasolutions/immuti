@@ -1,12 +1,16 @@
 package app
 
 import (
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"net"
 	"net/http"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -181,9 +185,18 @@ type bucketReq struct {
 	Name     string `json:"name"`
 	Lock     bool   `json:"object_lock"`
 	Days     int    `json:"default_days"`
+	KeepDays int    `json:"keep_days"`
 	Quota    int64  `json:"quota"`
 	Honeypot bool   `json:"honeypot"`
 	Tenant   string `json:"tenant"`
+}
+
+type connReq struct {
+	Name     string `json:"name"`         // of bucket and key
+	Days     int    `json:"default_days"` // 0 when the program sets the lock itself
+	KeepDays int    `json:"keep_days"`
+	NoPurge  bool   `json:"no_purge"`
+	Quota    int64  `json:"quota"`
 }
 
 type keyReq struct {
@@ -192,6 +205,7 @@ type keyReq struct {
 	Buckets     []string `json:"buckets"`
 	Perm        string   `json:"perm"`
 	AllowCreate bool     `json:"allow_create"`
+	NoPurge     bool     `json:"no_purge"`
 	Honeypot    bool     `json:"honeypot"`
 	Disabled    bool     `json:"disabled"`
 	ExpiresDays int      `json:"expires_days"`
@@ -245,6 +259,12 @@ func securityLeft(s *State) error {
 	}
 	return invalid("Mindestens ein aktives Konto braucht die Rolle Security-Admin")
 }
+
+type s3Settings struct {
+	TLS12 bool `json:"tls12"`
+}
+
+var dnsRe = regexp.MustCompile(`^(?i:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.(?i:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?))*$`)
 
 type routeFn func(p string, roles []string, fn func(call) (any, error))
 
@@ -401,6 +421,9 @@ func (a *App) routes(on routeFn) {
 				return nil, mapS3(err)
 			}
 		}
+		if err := s3.SetKeepDays(&b, in.KeepDays); err != nil {
+			return nil, mapS3(err)
+		}
 		return none{}, mapS3(s.CreateBucket(b, c.actor()))
 	})
 	on("PATCH /api/v1/buckets/{name}", storage, func(c call) (any, error) {
@@ -431,6 +454,18 @@ func (a *App) routes(on routeFn) {
 					mode = ""
 				}
 				if err := s3.SetDefaultRetention(b, mode, in.Days, false); err != nil {
+					return err
+				}
+			}
+			if in.KeepDays != b.KeepDays {
+				if in.KeepDays > 0 && (b.KeepDays == 0 || in.KeepDays < b.KeepDays) {
+					sev = "warning"
+				}
+				if msg != "" {
+					msg += ". "
+				}
+				msg += "Aufräumen alter Versionen von " + b.Name + ": " + strconv.Itoa(b.KeepDays) + " auf " + strconv.Itoa(in.KeepDays) + " Tage"
+				if err := s3.SetKeepDays(b, in.KeepDays); err != nil {
 					return err
 				}
 			}
@@ -541,7 +576,7 @@ func (a *App) routes(on routeFn) {
 			return nil, err
 		}
 		k := &s3.Key{Access: "IM" + strings.ToUpper(randomHex(9)), Secret: randomHex(20), Name: in.Name, Tenant: in.Tenant, Buckets: in.Buckets,
-			Perm: in.Perm, AllowCreate: in.AllowCreate, Honeypot: in.Honeypot, Created: time.Now().UTC()}
+			Perm: in.Perm, AllowCreate: in.AllowCreate, NoPurge: in.NoPurge, Honeypot: in.Honeypot, Created: time.Now().UTC()}
 		if in.ExpiresDays > 0 {
 			k.Expires = time.Now().UTC().AddDate(0, 0, in.ExpiresDays)
 		}
@@ -562,7 +597,7 @@ func (a *App) routes(on routeFn) {
 		err = a.state.update(func(s *State) error {
 			for _, k := range s.Keys {
 				if k.Access == name(c) {
-					k.Name, k.Tenant, k.Buckets, k.Perm, k.AllowCreate, k.Disabled = in.Name, in.Tenant, in.Buckets, in.Perm, in.AllowCreate, in.Disabled
+					k.Name, k.Tenant, k.Buckets, k.Perm, k.AllowCreate, k.NoPurge, k.Disabled = in.Name, in.Tenant, in.Buckets, in.Perm, in.AllowCreate, in.NoPurge, in.Disabled
 					return nil
 				}
 			}
@@ -586,6 +621,43 @@ func (a *App) routes(on routeFn) {
 			log(c, "warning", "key.delete", "S3-Schlüssel "+name(c)+" gelöscht")
 		}
 		return none{}, err
+	})
+
+	// connect creates a bucket and a key that fit one backup program.
+	on("POST /api/v1/connections", storage, func(c call) (any, error) {
+		in, err := decode[connReq](c.w, c.r)
+		if err != nil {
+			return nil, err
+		}
+		s, err := a.s3store()
+		if err != nil {
+			return nil, err
+		}
+		if !guard.ValidName(in.Name) {
+			return nil, invalid("Name: 3 bis 63 Zeichen, Kleinbuchstaben, Ziffern, Punkt und Bindestrich")
+		}
+		if in.Quota < 0 || in.Days < 0 {
+			return nil, invalid("Ungültiger Wert")
+		}
+		b := s3.Bucket{Name: in.Name, ObjectLock: true, Quota: in.Quota}
+		if in.Days > 0 {
+			if err := s3.SetDefaultRetention(&b, guard.ModeCompliance, in.Days, false); err != nil {
+				return nil, mapS3(err)
+			}
+		}
+		if err := s3.SetKeepDays(&b, in.KeepDays); err != nil {
+			return nil, mapS3(err)
+		}
+		if err := s.CreateBucket(b, c.actor()); err != nil {
+			return nil, mapS3(err)
+		}
+		k := &s3.Key{Access: "IM" + strings.ToUpper(randomHex(9)), Secret: randomHex(20), Name: in.Name, Buckets: []string{in.Name}, Perm: "readwrite", NoPurge: in.NoPurge, Created: time.Now().UTC()}
+		if err := a.state.update(func(s *State) error { s.Keys = append(s.Keys, k); return nil }); err != nil {
+			s.DeleteBucket(in.Name, c.actor())
+			return nil, err
+		}
+		log(c, "info", "connection.create", "Bucket "+in.Name+" mit S3-Schlüssel "+k.Access+" für ein Backup-Programm eingerichtet")
+		return map[string]string{"bucket": in.Name, "access": k.Access, "secret": k.Secret}, nil
 	})
 
 	// --- shares ---
@@ -904,8 +976,13 @@ func (a *App) routes(on routeFn) {
 		if err != nil {
 			return nil, err
 		}
-		fp := sha256.Sum256(x.Raw)
-		return map[string]any{"subject": x.Subject.CommonName, "names": x.DNSNames, "ips": x.IPAddresses, "not_after": x.NotAfter, "sha256": hex.EncodeToString(fp[:]), "self_signed": x.Issuer.String() == x.Subject.String()}, nil
+		ips := append([]net.IP{}, x.IPAddresses...)
+		fp, fp1 := sha256.Sum256(x.Raw), sha1.Sum(x.Raw) // Windows shows SHA-1
+		chain := []byte{}
+		for _, d := range a.cert.Load().Certificate {
+			chain = append(chain, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: d})...)
+		}
+		return map[string]any{"subject": x.Subject.CommonName, "names": x.DNSNames, "ips": ips, "pem": string(chain), "not_after": x.NotAfter, "sha256": hex.EncodeToString(fp[:]), "sha1": hex.EncodeToString(fp1[:]), "self_signed": x.Issuer.String() == x.Subject.String()}, nil
 	})
 	on("PUT /api/v1/tls", security, func(c call) (any, error) {
 		in, err := decode[struct {
@@ -918,17 +995,46 @@ func (a *App) routes(on routeFn) {
 		if _, err := tls.X509KeyPair([]byte(in.Cert), []byte(in.Key)); err != nil {
 			return nil, invalid("Zertifikat und Schlüssel passen nicht zusammen oder sind kein PEM: " + err.Error())
 		}
-		cf, kf := a.certFiles()
-		if err := writeSync(kf, []byte(in.Key)); err != nil {
-			return nil, err
-		}
-		if err := writeSync(cf, []byte(in.Cert)); err != nil {
-			return nil, err
-		}
-		if err := a.loadCert(); err != nil {
+		if err := a.saveCert([]byte(in.Cert), []byte(in.Key)); err != nil {
 			return nil, err
 		}
 		log(c, "warning", "tls.update", "TLS-Zertifikat ersetzt")
+		return none{}, nil
+	})
+	on("POST /api/v1/tls/renew", security, func(c call) (any, error) {
+		in, err := decode[struct {
+			Names []string `json:"names"`
+		}](c.w, c.r)
+		if err != nil {
+			return nil, err
+		}
+		if len(in.Names) > 20 {
+			return nil, invalid("Höchstens 20 Namen")
+		}
+		for _, n := range in.Names {
+			if net.ParseIP(n) == nil && (len(n) > 253 || !dnsRe.MatchString(n)) {
+				return nil, invalid("Ungültiger Name " + n)
+			}
+		}
+		if err := a.renewCert(in.Names); err != nil {
+			return nil, err
+		}
+		log(c, "warning", "tls.update", "Selbst signiertes TLS-Zertifikat neu ausgestellt")
+		return none{}, nil
+	})
+	on("GET /api/v1/s3/settings", any3, func(c call) (any, error) { return s3Settings{a.s3TLS12()}, nil })
+	on("PUT /api/v1/s3/settings", security, func(c call) (any, error) {
+		in, err := decode[s3Settings](c.w, c.r)
+		if err != nil {
+			return nil, err
+		}
+		if !in.TLS12 && a.cfg.S3TLS12 {
+			return nil, invalid("TLS 1.2 ist in diesem Image fest eingeschaltet")
+		}
+		if err := a.state.update(func(s *State) error { s.S3TLS12 = in.TLS12; return nil }); err != nil {
+			return nil, err
+		}
+		log(c, "warning", "s3.tls", map[bool]string{true: "TLS 1.2 für S3 zugelassen", false: "S3 nimmt nur noch TLS 1.3 an"}[in.TLS12])
 		return none{}, nil
 	})
 }
@@ -942,7 +1048,7 @@ func (a *App) adoptKeys() error {
 	}
 	return a.state.update(func(s *State) error {
 		if len(s.Keys) == 0 {
-			s.Keys, s.Alerts = old.st.Keys, old.st.Alerts
+			s.Keys, s.Alerts, s.S3TLS12 = old.st.Keys, old.st.Alerts, old.st.S3TLS12
 		}
 		return nil
 	})

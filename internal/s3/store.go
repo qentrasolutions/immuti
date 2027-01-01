@@ -8,6 +8,7 @@ package s3
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -92,6 +93,7 @@ type Bucket struct {
 	Quota       int64     `json:"quota,omitempty"`
 	Honeypot    bool      `json:"honeypot,omitempty"`
 	Tenant      string    `json:"tenant,omitempty"`
+	KeepDays    int       `json:"keep_days,omitempty"` // purge versions this long after they were replaced or deleted
 }
 
 type Stats struct {
@@ -709,14 +711,124 @@ func (s *Store) Delete(b Bucket, key, id, actor string) (*Version, error) {
 	if err != nil {
 		return nil, err
 	}
+	return v, s.purge(b, v, actor)
+}
+
+// purge removes one version for good; the caller holds the lock of its key.
+func (s *Store) purge(b Bucket, v *Version, actor string) error {
 	// The guard decides; the index is only updated after it agreed.
 	if err := s.worm.Call("Remove", guard.RemoveReq{Paths: s.rel(b.Name, v), Actor: actor}, nil); err != nil {
-		return nil, err
+		return err
 	}
 	batch := s.db.NewBatch()
 	batch.Delete(objKey(b.Name, v), nil)
 	batch.Merge([]byte("s/"+b.Name), encStats(-1, -v.Size), nil)
-	return v, batch.Commit(pebble.Sync)
+	return batch.Commit(pebble.Sync)
+}
+
+// Cleanup purges versions that were replaced or deleted more than KeepDays ago
+// and whose lock is over, for programs that never purge old versions.
+func (s *Store) Cleanup(ctx context.Context, b Bucket, now time.Time) (n int, size int64, err error) {
+	if b.KeepDays < 1 || b.Versioning != "Enabled" {
+		return 0, 0, nil
+	}
+	limit := now.AddDate(0, 0, -b.KeepDays)
+	after := ""
+	for ctx.Err() == nil {
+		// Short scans, so that no iterator stays open during the deletions.
+		keys, last, err := s.staleKeys(b.Name, after, limit)
+		if err != nil {
+			return n, size, err
+		}
+		for _, k := range keys {
+			if ctx.Err() != nil {
+				return n, size, nil
+			}
+			kn, ks, err := s.cleanKey(b, k, limit, now)
+			n, size = n+kn, size+ks
+			if err != nil {
+				return n, size, err
+			}
+		}
+		if last == "" {
+			break
+		}
+		after = last
+	}
+	return n, size, nil
+}
+
+// staleKeys looks at up to 20000 index entries behind key after and returns
+// the keys that may have something to purge. last is empty at the end.
+func (s *Store) staleKeys(bucket, after string, limit time.Time) (keys []string, last string, err error) {
+	base := "o/" + bucket + "\x00"
+	lower := []byte(base)
+	if after != "" {
+		lower = []byte(base + after + "\x01")
+	}
+	it, err := s.db.NewIter(&pebble.IterOptions{LowerBound: lower, UpperBound: upper([]byte(base))})
+	if err != nil {
+		return nil, "", err
+	}
+	defer it.Close()
+	cur, seen, first, hit := "", 0, true, false
+	for ok := it.First(); ok; ok = it.Next() {
+		v := &Version{}
+		if err := json.Unmarshal(it.Value(), v); err != nil {
+			return nil, "", err
+		}
+		if first || v.Key != cur {
+			if seen >= 20000 {
+				return keys, cur, nil
+			}
+			cur, first, hit = v.Key, false, false
+			if !v.DeleteMarker {
+				seen++
+				continue
+			}
+		}
+		// Here v is an old version, or a marker in front.
+		if !hit && v.Time.Before(limit) {
+			keys, hit = append(keys, v.Key), true
+		}
+		seen++
+	}
+	return keys, "", it.Error()
+}
+
+func (s *Store) cleanKey(b Bucket, key string, limit, now time.Time) (n int, size int64, err error) {
+	unlock := s.lock(b.Name, key)
+	defer unlock()
+	var vs []*Version
+	if err := s.versions(b.Name, key, func(v *Version) bool { vs = append(vs, v); return true }); err != nil {
+		return 0, 0, err
+	}
+	left := len(vs)
+	drop := func(v *Version) error {
+		if v.Retention.Hold || v.Retention.Until.After(now) {
+			return nil
+		}
+		if err := s.purge(b, v, "system"); err != nil {
+			if guard.IsCode(err, guard.CodeLocked) {
+				return nil // the guard knows better than the index
+			}
+			return err
+		}
+		n, size, left = n+1, size+v.Size, left-1
+		return nil
+	}
+	for i := len(vs) - 1; i > 0; i-- { // oldest first
+		if vs[i-1].Time.Before(limit) { // replaced at that time
+			if err := drop(vs[i]); err != nil {
+				return n, size, err
+			}
+		}
+	}
+	// A marker in front of nothing hides nothing.
+	if left == 1 && vs[0].DeleteMarker && vs[0].Time.Before(limit) {
+		err = drop(vs[0])
+	}
+	return n, size, err
 }
 
 func (s *Store) update(b Bucket, key, id string, fn func(*Version) error) error {

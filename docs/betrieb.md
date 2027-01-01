@@ -1,18 +1,46 @@
 # Betrieb
 
-## Veeam Backup & Replication
+## Backup-Programm über S3 anbinden
 
-1. In Immuti einen Bucket mit Object Lock anlegen, Standardaufbewahrung 0 lassen. Veeam setzt die Frist je Objekt.
-2. Einen Schlüssel nur für diesen Bucket erzeugen.
-3. In Veeam *Object Storage > S3 Compatible* mit Endpunkt, Region `us-east-1` und Schlüssel anlegen. Zertifikat bestätigen.
-4. *Make recent backups immutable for* auf die gewünschte Zahl von Tagen setzen.
+**Programm anbinden** in der Konsole öffnen, das Programm wählen und einen Namen vergeben. Immuti legt Bucket und Schlüssel passend an
+und zeigt alle Werte samt Schritten für das Programm. Der Secret Key erscheint nur einmal.
 
-Der S3-Port nimmt nur TLS 1.3 an. Ältere Clients brauchen ein Image, in dessen `immuti.service` die Option `-s3-tls12` ergänzt ist.
+| Programm | Wer setzt die Sperrfrist | Alte Versionen entfernt | Geprüft |
+|---|---|---|---|
+| Veeam Backup & Replication | Veeam | Veeam | nein, nur die Schnittstelle |
+| Commvault | Commvault (*Storage lock*) | Commvault, Rest nach 7 Tagen Immuti | nein |
+| Kopia | Kopia | Immuti nach der Schutzdauer | ja, 0.23.1 |
+| Restic | Immuti | Immuti nach der Schutzdauer | ja, 0.20.0 |
+| Proxmox Backup Server ab 4 | Immuti | Immuti nach der Schutzdauer | nein |
+| Andere mit S3 | Immuti | Immuti nach der Schutzdauer | je Programm testen |
 
-## Restic und Programme ohne eigene Object-Lock-Steuerung
+Voraussetzung ist, dass das Programm einen eigenen S3-Endpunkt mit Pfad-Adressierung und Signatur Version 4 erlaubt.
 
-Beim Bucket eine Standardaufbewahrung eintragen. Restic braucht im Compliance-Modus eine Frist, die länger ist als der Abstand
-zwischen zwei `prune`-Läufen; gelöschte Dateien bleiben bis zum Fristende als alte Version erhalten.
+### Vorher prüfen
+
+- **TLS 1.2.** S3 nimmt ab Werk nur TLS 1.3 an. Windows Server 2019, Windows 10 und ältere beherrschen das nicht. Läuft das
+  Backup-Programm, bei Veeam auch ein Gateway-Server, auf so einem System, unter **Programm anbinden** oder **System** TLS 1.2 zulassen.
+  Die Einstellung wirkt sofort. Lehnt Immuti ein Programm deshalb ab, steht das im Protokoll.
+- **Zertifikat.** Das mitgelieferte Zertifikat gilt für die Adressen, die das Gerät beim ersten Start hatte. Meldet die Konsole, dass es
+  nicht zur Adresse passt, **Neu ausstellen** wählen oder unter **System** ein eigenes hinterlegen.
+
+### Veeam
+
+Im Bucket keine Standardaufbewahrung und kein Aufräumen alter Versionen einstellen, beides stört Veeam. Die Sperre entsteht erst durch
+*Make recent backups immutable for* im Veeam-Repository. Prüft Veeam Sperrlisten für Zertifikate ohne Internetzugang, hilft Veeam KB4373.
+
+### Restic und andere Programme ohne eigene Sperrfristen
+
+Die Sperrfrist zählt ab dem Schreiben einer Datei und wird nicht verlängert. Ältere Dateien, die neuere Sicherungen noch brauchen, schützt
+danach der Schlüssel: Er kann nur ausblenden, nicht endgültig löschen. Gelöschtes bleibt für die Schutzdauer erhalten. Ein Angriff muss
+also innerhalb dieser Zeit auffallen. Ein Storage-Admin der Konsole kann abgelaufene Versionen weiterhin löschen.
+
+Hat jemand mit dem Schlüssel alles gelöscht, holt rclone den Stand von vor dem Angriff zurück, danach lässt sich die Kopie normal nutzen:
+
+```sh
+rclone copy --ca-cert immuti.crt --s3-version-at 2027-01-15T06:00:00Z \
+  ":s3,provider=Other,env_auth=true,region=us-east-1,endpoint='https://<Adresse>:9000':<Bucket>" /ziel
+```
 
 ## Windows Server Backup
 

@@ -74,6 +74,23 @@ wbadmin start backup "-backupTarget:\\<Adresse>\<Freigabe>" -allCritical -system
 - Bei 1 Gbit/s dauern 2 TB rund 5 bis 6 Stunden. Am besten außerhalb der Arbeitszeit starten.
 - Das bisherige Backup unbedingt weiterlaufen lassen. Immuti ist hier nur Testziel.
 
+## 5. Veeam oder ein anderes S3-Programm
+
+Braucht Version 1.1.0. Mit Veeam wurde Immuti **noch nie** getestet, deshalb zuerst mit einer kleinen Test-VM und einem Tag Sperrfrist.
+
+1. **Programm anbinden** öffnen. Läuft Veeam auf Windows Server 2019 oder älter, dort **TLS 1.2 zulassen**.
+2. Steht beim Zertifikat „Gilt nicht für …“, **Neu ausstellen** wählen und die Seite neu laden.
+3. **Veeam Backup & Replication** wählen und den angezeigten Schritten folgen.
+
+| Schritt | Erwartet |
+|---|---|
+| Repository in Veeam anlegen | Der Bucket erscheint in der Auswahl, die Kapazität wird angezeigt |
+| *Make recent backups immutable for* mit 1 Tag, kleinen Job ausführen | Job erfolgreich, im Bucket steht bei den Objekten „Gesperrt bis“ |
+| Sicherung in Veeam mit *Delete from disk* löschen | Veeam lehnt ab, weil sie noch gesperrt ist |
+| Einzelne Datei und eine VM wiederherstellen | Erfolgreich |
+
+Schlägt ein Schritt fehl, bitte die Meldung aus Veeam und aus **Protokoll** die Seiten „Sicherheitsereignisse“ und „Datenzugriffe“ schicken.
+
 ## Aufräumen
 
 VM im Hyper-V-Manager löschen, danach den Ordner aus `-Ziel`.

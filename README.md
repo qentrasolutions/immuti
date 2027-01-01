@@ -13,7 +13,7 @@ gesperrten ZFS-Snapshots für Windows Server Backup. Ein signiertes Image enthä
 
 ## Entwickeln
 
-Go 1.27, für die Tests zusätzlich Python 3 mit `boto3`, `restic`, `smbclient` und QEMU.
+Go 1.27, für die Tests zusätzlich Python 3 mit `boto3`, `restic`, `kopia`, `rclone`, `smbclient` und QEMU.
 
 ```sh
 go build -o bin/immuti ./cmd/immuti
@@ -23,7 +23,7 @@ sudo VERSION=1.0.0 KEY=update.key TEST_HOOK=$PWD/test/vm_hook.sh image/build.sh 
 test/vm.sh build/immuti-1.0.0.img /tmp/vm
 ```
 
-In der VM laufen danach `vm_setup.py`, `s3_test.py`, `smb_test.py`, `vm_accept.py`, `vm_update.py` und `tui_test.py` aus `test/`.
+In der VM laufen danach `vm_setup.py`, `s3_test.py`, `connect_test.py`, `smb_test.py`, `vm_accept.py`, `vm_update.py` und `tui_test.py` aus `test/`.
 Images mit `TEST_HOOK` enthalten eine Root-Shell und dürfen nie produktiv laufen.
 
 | Verzeichnis | Aufgabe |

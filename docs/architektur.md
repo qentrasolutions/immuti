@@ -1,7 +1,7 @@
 # Architektur
 
 ```
-Veeam, Restic ── S3 :9000 (TLS 1.3) ──┐
+Veeam, Restic ── S3 :9000 (TLS) ──────┐
 Browser, API ─── HTTPS :443 ──────────┤  serve   ohne Rechte, AppArmor, eigene Sandbox
                                       │    │ schmale Schnittstelle, Unix-Socket
 Windows Server ─ SMB3 :445 ─ smbd     └─ guard   root: Sperren, ZFS, Uhr, Protokoll, Updates
@@ -18,6 +18,14 @@ Befehl, der eine laufende Frist verkürzt oder aufhebt. Eine Lücke in Web-Konso
 die Frist in ein nur für den Kernel-Administrator änderbares Attribut und setzt das Immutable-Flag. Ein Zeitfenster zwischen „geschrieben“
 und „gesperrt“ gibt es für bestätigte Objekte nicht. Beim Start prüft `guard`, dass Kernel und Dateisystem die Sperre
 wirklich durchsetzen. Schlägt das fehl, nimmt S3 keine Daten an. GOVERNANCE wird angenommen, die Umgehung aber immer abgelehnt.
+
+**Alte Versionen.** Programme wie Restic setzen keine Sperrfrist und entfernen alte Versionen nicht. Für solche Buckets setzt Immuti
+die Frist selbst und löscht eine Version erst, wenn ihre Sperre abgelaufen ist und sie seit der eingestellten Zahl von Tagen ersetzt
+oder gelöscht ist. Ein Schlüssel ohne das Recht zum endgültigen Löschen kann bis dahin nur ausblenden. Diese zweite Regel setzt
+`serve` durch, nicht `guard`: Sie schützt vor einem gestohlenen Schlüssel, die Sperrfrist auch vor einer Lücke in `serve`.
+
+**Verschlüsselung der Verbindung.** Web-Konsole und S3 nehmen TLS 1.3 an. Ein Security-Admin kann für S3 zusätzlich TLS 1.2 zulassen,
+dann nur mit ECDHE und AES-GCM oder ChaCha20. Abgelehnte ältere Programme erscheinen im Protokoll.
 
 **SMB.** Jede Freigabe ist ein eigenes ZFS-Dataset mit eigenem Konto. Nach jeder Sicherung entsteht ein Snapshot mit Frist und
 ZFS-Hold. Das Snapshot-Verzeichnis ist über SMB nicht erreichbar. Der jeweils neueste Snapshot bleibt auch nach Fristende erhalten.
