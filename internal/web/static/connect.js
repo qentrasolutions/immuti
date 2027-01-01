@@ -1,4 +1,4 @@
-// Guided setup: one bucket and one key per backup program, plus the values to enter there.
+// Guided setup: one bucket and key, or one share, per backup program, plus the values to enter there.
 import { h, get, api, toast, btn, panel, head, field, input, dialog, confirm, secret, tag, day } from './lib.js';
 import { can } from './app.js';
 
@@ -38,6 +38,7 @@ const apps = [
       li(h('b', null, 'Make recent backups immutable for'), ' einschalten, 1 bis 999 Tage. Ohne diese Einstellung sind die Sicherungen nicht gesperrt.'),
       li('Den Bucket ausschließlich mit Veeam nutzen und hier keine Standardaufbewahrung eintragen.')],
     url: 'Service Point' },
+  { id: 'wsb', name: 'Windows Server Backup', text: 'Sichert über eine SMB-Freigabe. Immuti sperrt nach jeder Sicherung einen Stand.', smb: true },
   { id: 'commvault', name: 'Commvault', text: 'Commvault setzt die Sperrfrist selbst. Immuti entfernt übrig gebliebene alte Versionen.', bucket: 'commvault',
     request: () => ({ default_days: 0, keep_days: 7, no_purge: false }),
     steps: (x) => [
@@ -72,6 +73,21 @@ const apps = [
       li('Hat das Programm eine eigene Einstellung für Object Lock, dann deren Frist nutzen und die Standardaufbewahrung des Buckets auf 0 stellen.')] },
 ];
 
+// shareReady shows the credentials of a new share, which exist only now.
+export function shareReady(r, host) {
+  const path = `\\\\${host}\\${r.name}`;
+  return dialog('Freigabe ist bereit', [
+    h('p', null, 'Das Kennwort wird nur jetzt angezeigt.'),
+    secret('Pfad', path), secret('Benutzer', r.user), secret('Kennwort', r.password),
+    r.profile === 'wsb' && h('ol', { class: 'steps' },
+      li('Auf dem Windows-Server das Feature ', c('Windows Server-Sicherung'), ' installieren: ', pre('Install-WindowsFeature Windows-Server-Backup')),
+      li('In der Windows Server-Sicherung ', c('Sicherungszeitplan'), ' wählen, als Ziel ', c('Auf einem freigegebenen Netzwerkordner sichern'), ', und Pfad, Benutzer und Kennwort eintragen.'),
+      li('Oder einmalig in der PowerShell als Administrator. Der Befehl sichert alle für Windows nötigen Laufwerke: ',
+        pre(`wbadmin start backup "-backupTarget:${path}" -allCritical -systemState -vssFull "-user:${r.user}" "-password:<Kennwort>" -quiet`)),
+      li('Nach der ersten Sicherung unter ', h('a', { href: '#/freigaben/' + r.name, onclick: (e) => e.target.closest('dialog').close() }, 'SMB-Freigaben'), ' prüfen, ob ein Stand mit dem Anlass „nach Sicherungsende“ erscheint. Er entsteht, wenn die Ruhezeit vorbei ist.')),
+  ], { ok: 'Fertig', submit: () => {}, locked: true });
+}
+
 export function saveCert(t) {
   const a = h('a', { href: 'data:application/x-pem-file,' + encodeURIComponent(t.pem), download: 'immuti.crt' });
   document.body.append(a); a.click(); a.remove();
@@ -90,12 +106,26 @@ export const tls12 = (on, done) => on
 
 export async function connect(p) {
   const [st, t, s3] = await Promise.all([get('/status'), get('/tls'), get('/s3/settings')]);
-  const top = head('Programm anbinden', 'Legt Bucket und Schlüssel passend zum Backup-Programm an und zeigt, was dort einzutragen ist.');
+  const top = head('Programm anbinden', 'Legt das Ziel passend zum Backup-Programm an und zeigt, was dort einzutragen ist.');
   if (!st.system.pool.exists) return p.show(top, h('p', null, 'Zuerst wird ein Speicherpool gebraucht.'), h('div', null, h('a', { class: 'btn primary', href: '#/speicher' }, 'Speicher einrichten')));
   const to = await target(st), sec = can('security'), fits = covers(t, to.name);
   const need = (x) => h('span', { class: 'small dim' }, x);
 
-  const start = (a) => dialog(a.name, [h('p', null, a.text),
+  const startShare = (a) => dialog(a.name, [h('p', null, a.text),
+    field('Name der Freigabe', input('name', '', { required: true, pattern: '[a-z0-9][a-z0-9\\-]{1,30}[a-z0-9]' }), 'Am besten der Name des Windows-Servers in Kleinbuchstaben. Jeder Server braucht eine eigene Freigabe.'),
+    h('div', { class: 'cols' }, field('Aufbewahrung in Tagen', input('days', 30, { type: 'number', min: '1', max: '3650', required: true }), 'So lange ist jeder Stand gesperrt.'),
+      field('Ruhezeit in Minuten', input('idle', 10, { type: 'number', min: '1', max: '720', required: true }), 'Ohne Schreibzugriff gilt die Sicherung als beendet.')),
+    field('Speicherlimit in TB', input('quota', '', { inputmode: 'decimal', placeholder: 'kein Limit' }), 'Gesperrte Daten lassen sich vor Fristende nicht löschen. Ein Limit schützt die übrigen Sicherungen.')],
+  { ok: 'Anlegen', submit: async (f) => {
+    const s = { name: f.get('name'), profile: 'wsb', retention_days: Number(f.get('days')), idle_minutes: Number(f.get('idle')), quota: Math.round((parseFloat(f.get('quota').replace(',', '.')) || 0) * 1e12) };
+    return { ...await api('POST', '/shares', { share: s }), name: s.name, profile: 'wsb' };
+  } }).then(async (r) => {
+    if (!r?.password) return;
+    await shareReady(r, to.name);
+    if (location.hash === '#/anbinden') location.hash = '#/freigaben/' + r.name;
+  });
+
+  const start = (a) => a.smb ? startShare(a) : dialog(a.name, [h('p', null, a.text),
     field('Name für Bucket und Schlüssel', input('name', a.bucket, { required: true, pattern: '[a-z0-9][a-z0-9.\\-]{1,61}[a-z0-9]' }), 'Kleinbuchstaben, Ziffern, Punkt und Bindestrich'),
     a.fields?.(),
     field('Speicherlimit in TB', input('quota', '', { inputmode: 'decimal', placeholder: 'kein Limit' }), 'Gesperrte Daten lassen sich vor Fristende nicht löschen. Ein Limit schützt die übrigen Sicherungen.')],
@@ -115,7 +145,7 @@ export async function connect(p) {
   });
 
   p.show(top,
-    panel('Voraussetzungen', null, h('dl', { class: 'kv' },
+    panel('Voraussetzungen für S3-Programme', null, h('dl', { class: 'kv' },
       h('dt', null, 'Adresse'), h('dd', null, c(to.url)),
       h('dt', null, 'Zertifikat'), h('dd', null, h('div', { class: 'row' }, fits ? tag('good', 'Passt zur Adresse') : tag('warning', `Gilt nicht für ${to.name}`), btn('Herunterladen', () => saveCert(t), 'small'),
         !fits && t.self_signed && (sec ? btn('Neu ausstellen', () => renewCert([to.name], p.reload), 'small') : need('Ein Security-Admin kann es neu ausstellen.')),
@@ -123,6 +153,5 @@ export async function connect(p) {
       h('dt', null, 'TLS 1.2'), h('dd', null, h('div', { class: 'row' }, s3.tls12 ? tag('', 'Zugelassen') : tag('', 'Aus, nur TLS 1.3'),
         sec ? btn(s3.tls12 ? 'Abschalten' : 'Zulassen', () => tls12(s3.tls12, p.reload), 'small') : need('Ein Security-Admin kann das ändern.')),
         h('div', { class: 'small dim' }, 'Nötig, wenn das Backup-Programm auf Windows Server 2019, Windows 10 oder älter läuft. Diese Systeme beherrschen kein TLS 1.3.')))),
-    panel('Backup-Programm wählen', null, h('div', { class: 'apps' }, apps.map((a) => h('button', { type: 'button', class: 'app', onclick: () => start(a) }, h('b', null, a.name), h('span', null, a.text))))),
-    h('p', { class: 'small dim' }, 'Für Windows Server Backup ist eine ', h('a', { href: '#/freigaben' }, 'SMB-Freigabe'), ' der richtige Weg.'));
+    panel('Backup-Programm wählen', null, h('div', { class: 'apps' }, apps.map((a) => h('button', { type: 'button', class: 'app', onclick: () => start(a) }, h('b', null, a.name), h('span', null, a.text))))));
 }

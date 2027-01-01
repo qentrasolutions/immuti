@@ -1,12 +1,13 @@
 import { h, fill, api, get, toast, bytes, rate, num, date, day, left, tag, btn, panel, head, table, field, check, input, box, select, dialog, confirm, secret, lineChart } from './lib.js';
 import { can } from './app.js';
-import { target, renewCert, saveCert, tls12 } from './connect.js';
+import { target, shareReady, renewCert, saveCert, tls12 } from './connect.js';
 
 const stateName = { ONLINE: 'In Ordnung', DEGRADED: 'Eingeschränkt', FAULTED: 'Ausgefallen', UNAVAIL: 'Nicht erreichbar', REMOVED: 'Entfernt', OFFLINE: 'Offline', AVAIL: 'Bereit', INUSE: 'Im Einsatz', NONE: 'Nicht eingerichtet' };
 const stateTag = (s) => tag({ ONLINE: 'good', AVAIL: 'good', INUSE: 'warning', DEGRADED: 'warning', NONE: '' }[s] ?? 'critical', stateName[s] || s);
 const sevName = { info: 'Info', warning: 'Warnung', critical: 'Kritisch' };
 const sevTag = (s) => tag(s === 'info' ? '' : s, sevName[s]);
-const host = () => location.hostname;
+let smbHost = location.hostname; // address of the shares, set by shares()
+const host = () => smbHost;
 const TB = 1e12;
 const quota = (v) => Math.round((parseFloat(String(v).replace(',', '.')) || 0) * TB);
 const quotaField = (v) => field('Speicherlimit in TB', input('quota', v ? v / TB : '', { inputmode: 'decimal', placeholder: 'kein Limit' }), 'Schützt andere Sicherungen davor, dass eine Quelle den Speicher füllt.');
@@ -262,6 +263,7 @@ const profiles = { wsb: 'Windows Server Backup', generic: 'Allgemeine Dateisiche
 const reason = { auto: 'nach Sicherungsende', forced: 'erzwungen nach 24 Stunden', daily: 'täglich', manual: 'manuell' };
 
 export async function shares(p) {
+  smbHost = (await get('/status').then(target)).name;
   if (p.args[0]) return share(p, p.args[0]);
   const [ss, rs] = await Promise.all([get('/shares'), get('/recoveries')]);
   const w = can('storage');
@@ -290,12 +292,10 @@ function editShare(p, s) {
     const d = { share: { name: s ? s.name : f.get('name'), profile: f.get('profile'), retention_days: Number(f.get('retention_days')), idle_minutes: Number(f.get('idle_minutes')), daily_at: f.get('daily_at') || '', quota: quota(f.get('quota')), hosts_allow: f.get('hosts').split(/[\s,;]+/).filter(Boolean), honeypot: f.has('honeypot'), disabled: f.has('disabled') } };
     if (f.get('password')) d.password = f.get('password');
     if (s) { await api('PATCH', '/shares/' + s.name, d); return; }
-    return { ...await api('POST', '/shares', d), name: d.share.name };
+    return { ...await api('POST', '/shares', d), name: d.share.name, profile: d.share.profile };
   } }).then(async (r) => {
     if (r?.password) {
-      await dialog('Freigabe ist bereit', [h('p', null, 'In Windows Server Backup als „Freigegebener Netzwerkordner“ eintragen. Das Kennwort wird nur jetzt angezeigt.'),
-        secret('Pfad', `\\\\${host()}\\${r.name}`), secret('Benutzer', r.user), secret('Kennwort', r.password),
-        h('p', { class: 'small dim' }, 'Oder auf der Kommandozeile:'), h('code', null, `wbadmin start backup -backupTarget:\\\\${host()}\\${r.name} -allCritical -systemState -vssFull -user:${r.user} -password:<Kennwort> -quiet`)]);
+      await shareReady(r, host());
     }
     if (r) p.reload();
   });

@@ -1,9 +1,10 @@
 # Betrieb
 
-## Backup-Programm über S3 anbinden
+## Backup-Programm anbinden
 
-**Programm anbinden** in der Konsole öffnen, das Programm wählen und einen Namen vergeben. Immuti legt Bucket und Schlüssel passend an
-und zeigt alle Werte samt Schritten für das Programm. Der Secret Key erscheint nur einmal.
+**Programm anbinden** in der Konsole öffnen, das Programm wählen und einen Namen vergeben. Immuti legt das Ziel passend an
+und zeigt alle Werte samt Schritten für das Programm. Zugangsdaten erscheinen nur einmal. Windows Server Backup nutzt eine
+SMB-Freigabe, siehe unten, alle anderen S3:
 
 | Programm | Wer setzt die Sperrfrist | Alte Versionen entfernt | Geprüft |
 |---|---|---|---|
@@ -44,7 +45,8 @@ rclone copy --ca-cert immuti.crt --s3-version-at 2027-01-15T06:00:00Z \
 
 ## Windows Server Backup
 
-1. Je Windows-Server eine Freigabe mit dem Profil „Windows Server Backup“ anlegen. Pfad, Benutzer und Kennwort werden einmal angezeigt.
+1. Unter **Programm anbinden** die Kachel **Windows Server Backup** wählen, je Windows-Server einmal. Pfad, Benutzer und Kennwort
+   werden nur einmal angezeigt.
 2. Im Sicherungszeitplan „Auf einem freigegebenen Netzwerkordner sichern“ wählen, oder den angezeigten `wbadmin`-Befehl nutzen.
 3. Nach der ersten Sicherung prüfen, ob in der Konsole ein Snapshot mit dem Anlass „automatisch“ steht.
 

@@ -37,7 +37,7 @@ Hosts voll, hält Hyper-V alle VMs auf diesem Laufwerk an. Deshalb für den gro�
 1. Die Adresse im Browser öffnen. Die Zertifikatswarnung ist hier normal.
 2. Einrichtungscode eingeben, Kennwort setzen, Authenticator-App koppeln.
 3. **Speicher**: Vorschlag übernehmen, **Speicher anlegen**, Wiederherstellungsschlüssel notieren.
-4. **SMB-Freigaben > Neue Freigabe**: Name des Servers in Kleinbuchstaben, Profil „Windows Server Backup“, **Aufbewahrung 1 Tag**, Ruhezeit 2 Minuten.
+4. **Programm anbinden > Windows Server Backup**: Name des Servers in Kleinbuchstaben, **Aufbewahrung 1 Tag**, Ruhezeit 2 Minuten.
    Das Fenster mit Pfad, Benutzer und Kennwort offen lassen.
 
 ## 3. Kleiner Test
