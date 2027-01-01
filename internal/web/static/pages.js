@@ -1,12 +1,13 @@
 import { h, fill, api, get, toast, bytes, rate, num, date, day, left, tag, btn, panel, head, table, field, check, input, box, select, dialog, confirm, secret, lineChart } from './lib.js';
 import { can } from './app.js';
+import { target, shareReady, renewCert, saveCert, tls12 } from './connect.js';
 
 const stateName = { ONLINE: 'In Ordnung', DEGRADED: 'Eingeschränkt', FAULTED: 'Ausgefallen', UNAVAIL: 'Nicht erreichbar', REMOVED: 'Entfernt', OFFLINE: 'Offline', AVAIL: 'Bereit', INUSE: 'Im Einsatz', NONE: 'Nicht eingerichtet' };
 const stateTag = (s) => tag({ ONLINE: 'good', AVAIL: 'good', INUSE: 'warning', DEGRADED: 'warning', NONE: '' }[s] ?? 'critical', stateName[s] || s);
 const sevName = { info: 'Info', warning: 'Warnung', critical: 'Kritisch' };
 const sevTag = (s) => tag(s === 'info' ? '' : s, sevName[s]);
-const host = () => location.hostname;
-const s3url = (st) => `https://${host().includes(':') ? `[${host()}]` : host()}:${st.s3_address.split(':').pop()}`;
+let smbHost = location.hostname; // address of the shares, set by shares()
+const host = () => smbHost;
 const TB = 1e12;
 const quota = (v) => Math.round((parseFloat(String(v).replace(',', '.')) || 0) * TB);
 const quotaField = (v) => field('Speicherlimit in TB', input('quota', v ? v / TB : '', { inputmode: 'decimal', placeholder: 'kein Limit' }), 'Schützt andere Sicherungen davor, dass eine Quelle den Speicher füllt.');
@@ -180,25 +181,26 @@ async function wizard(p) {
 // --- buckets ---
 export async function buckets(p) {
   if (p.args[0]) return objects(p, p.args[0]);
-  const [bs, st] = await Promise.all([get('/buckets'), get('/status')]);
+  const [bs, to] = await Promise.all([get('/buckets'), get('/status').then(target)]);
   const days = (b) => b.years ? b.default_days * 365 : b.default_days || 0;
   const edit = (b) => dialog(b ? 'Bucket ' + b.name : 'Neuer Bucket', [
     !b && field('Name', input('name', '', { required: true, pattern: '[a-z0-9][a-z0-9.\\-]{1,61}[a-z0-9]' }), 'Kleinbuchstaben, Ziffern, Punkt und Bindestrich'),
     !b && check('Unveränderbarkeit (Object Lock)', box('object_lock', true), 'Kann später nicht mehr abgeschaltet werden. Für Veeam immer aktivieren.'),
     (!b || b.object_lock) && field('Standardaufbewahrung in Tagen', input('default_days', b ? days(b) : 0, { type: 'number', min: '0', max: '36500' }), 'Für Veeam 0 lassen, Veeam setzt die Frist je Objekt selbst. Für Programme ohne eigene Object-Lock-Steuerung die gewünschte Frist eintragen.'),
+    (!b || b.object_lock) && field('Alte Versionen entfernen nach Tagen', input('keep_days', b?.keep_days || 0, { type: 'number', min: '0', max: '36500' }), 'Zählt ab dem Löschen oder Überschreiben, frühestens nach Ablauf der Sperre. 0 schaltet das Aufräumen ab. Für Veeam immer 0, Veeam räumt selbst auf.'),
     quotaField(b?.quota), field('Mandant', input('tenant', b?.tenant), 'Optional, nur zur Zuordnung'),
     check('Köder-Bucket', box('honeypot', b?.honeypot), 'Jeder Zugriff löst sofort einen kritischen Alarm aus.')],
   { ok: b ? 'Speichern' : 'Anlegen', submit: async (f) => {
-    const d = { default_days: Number(f.get('default_days') || 0), quota: quota(f.get('quota')), tenant: f.get('tenant'), honeypot: f.has('honeypot') };
+    const d = { default_days: Number(f.get('default_days') || 0), keep_days: Number(f.get('keep_days') || 0), quota: quota(f.get('quota')), tenant: f.get('tenant'), honeypot: f.has('honeypot') };
     if (b) await api('PATCH', '/buckets/' + b.name, d); else await api('POST', '/buckets', { ...d, name: f.get('name'), object_lock: f.has('object_lock') });
     p.reload();
   } });
   const w = can('storage');
-  p.show(head('S3-Buckets', 'Ziel für Veeam, Commvault, Restic und andere S3-Programme.', w && btn('Neuer Bucket', () => edit(), 'primary')),
-    panel('Verbindung', null, h('dl', { class: 'kv' }, h('dt', null, 'Endpunkt'), h('dd', null, h('code', null, s3url(st))), h('dt', null, 'Region'), h('dd', null, h('code', null, 'us-east-1')), h('dt', null, 'Adressierung'), h('dd', null, 'Pfad (path-style)'))),
+  p.show(head('S3-Buckets', 'Ziel für Veeam, Commvault, Restic und andere S3-Programme.', w && [btn('Neuer Bucket', () => edit()), h('a', { class: 'btn primary', href: '#/anbinden' }, 'Programm anbinden')]),
+    panel('Verbindung', null, h('dl', { class: 'kv' }, h('dt', null, 'Endpunkt'), h('dd', null, h('code', null, to.url)), h('dt', null, 'Region'), h('dd', null, h('code', null, 'us-east-1')), h('dt', null, 'Adressierung'), h('dd', null, 'Pfad (path-style)'))),
     panel('Buckets', null, table(['Name', 'Schutz', 'Standardfrist', '#Versionen', '#Belegt', ''], bs.map((b) => [
       [h('a', { href: '#/buckets/' + b.name }, b.name), b.tenant && h('div', { class: 'small dim' }, b.tenant), b.honeypot && h('div', null, tag('warning', 'Köder'))],
-      b.object_lock ? tag('lock', 'Object Lock') : tag('warning', 'Ohne Object Lock'), days(b) ? days(b) + ' Tage' : 'vom Programm gesetzt',
+      b.object_lock ? tag('lock', 'Object Lock') : tag('warning', 'Ohne Object Lock'), [days(b) ? days(b) + ' Tage' : 'vom Programm gesetzt', b.keep_days > 0 && h('div', { class: 'small dim' }, `Alte Versionen ${b.keep_days} Tage`)],
       num(b.objects), bytes(b.usage.used), w && [btn('Ändern', () => edit(b), 'small'), btn('Löschen', () => confirm('Bucket löschen', `Der Bucket ${b.name} wird nur gelöscht, wenn er leer ist.`, 'Löschen', async () => { await api('DELETE', '/buckets/' + b.name); p.reload(); }), 'small danger')]]),
     'Noch kein Bucket vorhanden. Lege den ersten an und danach einen S3-Schlüssel dafür.')));
 }
@@ -227,7 +229,7 @@ async function objects(p, name) {
 // --- keys ---
 const permName = { readwrite: 'Lesen und Schreiben', readonly: 'Nur Lesen', writeonly: 'Nur Schreiben' };
 export async function keys(p) {
-  const [ks, bs, st] = await Promise.all([get('/keys'), get('/buckets'), get('/status')]);
+  const [ks, bs, to] = await Promise.all([get('/keys'), get('/buckets'), get('/status').then(target)]);
   const edit = (k) => {
     const all = k ? k.buckets.includes('*') : false;
     return dialog(k ? 'Schlüssel ' + k.name : 'Neuer S3-Schlüssel', [
@@ -235,21 +237,22 @@ export async function keys(p) {
       h('fieldset', { class: 'panel' }, h('legend', null, 'Erlaubte Buckets'), check('Alle Buckets', box('all', all)), bs.map((b) => check(b.name, box('bucket', k?.buckets.includes(b.name), { value: b.name })))),
       field('Berechtigung', select('perm', k?.perm || 'readwrite', permName), 'Löschen gesperrter Objekte ist mit keiner Berechtigung möglich.'),
       check('Darf Buckets anlegen und leere löschen', box('allow_create', k?.allow_create)),
+      check('Darf alte Versionen nicht endgültig löschen', box('no_purge', k?.no_purge), 'Löschen blendet Dateien nur aus. Nicht für Veeam und Commvault, sie räumen selbst auf.'),
       k ? check('Gesperrt', box('disabled', k.disabled)) : [field('Gültigkeit in Tagen', input('expires_days', 0, { type: 'number', min: '0', max: '3650' }), '0 bedeutet unbegrenzt'), check('Köder-Schlüssel', box('honeypot', false), 'Hat keinerlei Rechte. Jede Verwendung löst Alarm aus.')]],
     { ok: k ? 'Speichern' : 'Anlegen', submit: async (f) => {
-      const d = { name: f.get('name'), tenant: f.get('tenant'), buckets: f.has('all') ? ['*'] : f.getAll('bucket'), perm: f.get('perm'), allow_create: f.has('allow_create'), disabled: f.has('disabled'), honeypot: f.has('honeypot'), expires_days: Number(f.get('expires_days') || 0) };
+      const d = { name: f.get('name'), tenant: f.get('tenant'), buckets: f.has('all') ? ['*'] : f.getAll('bucket'), perm: f.get('perm'), allow_create: f.has('allow_create'), no_purge: f.has('no_purge'), disabled: f.has('disabled'), honeypot: f.has('honeypot'), expires_days: Number(f.get('expires_days') || 0) };
       if (k) { await api('PATCH', '/keys/' + k.access, d); p.reload(); return; }
       return api('POST', '/keys', d);
     } }).then(async (r) => {
       if (!r?.secret) return;
-      await dialog('Zugangsdaten', [h('p', null, 'Der geheime Schlüssel wird nur jetzt angezeigt.'), secret('Endpunkt', s3url(st)), secret('Access Key', r.access), secret('Secret Key', r.secret)]);
+      await dialog('Zugangsdaten', [h('p', null, 'Der geheime Schlüssel wird nur jetzt angezeigt.'), secret('Endpunkt', to.url), secret('Access Key', r.access), secret('Secret Key', r.secret)]);
       p.reload();
     });
   };
   const w = can('storage');
   p.show(head('S3-Schlüssel', 'Jeder Sicherungsjob bekommt einen eigenen Schlüssel, der nur seine Buckets sieht.', w && btn('Neuer Schlüssel', () => edit(), 'primary')),
     panel('Schlüssel', null, table(['Name', 'Access Key', 'Buckets', 'Berechtigung', 'Zustand', ''], ks.map((k) => [
-      [k.name, k.tenant && h('div', { class: 'small dim' }, k.tenant)], h('code', null, k.access), k.honeypot ? '–' : k.buckets.includes('*') ? 'alle' : k.buckets.join(', '), k.honeypot ? 'keine' : permName[k.perm],
+      [k.name, k.tenant && h('div', { class: 'small dim' }, k.tenant)], h('code', null, k.access), k.honeypot ? '–' : k.buckets.includes('*') ? 'alle' : k.buckets.join(', '), k.honeypot ? 'keine' : [permName[k.perm], k.no_purge && h('div', { class: 'small dim' }, 'ohne endgültiges Löschen')],
       k.honeypot ? tag('warning', 'Köder') : k.disabled ? tag('critical', 'Gesperrt') : tag('good', k.expires && new Date(k.expires).getFullYear() > 1 ? 'Gültig bis ' + day(k.expires) : 'Aktiv'),
       w && [btn('Ändern', () => edit(k), 'small'), btn('Löschen', () => confirm('Schlüssel löschen', `Programme mit dem Schlüssel ${k.name} verlieren sofort den Zugriff. Die Daten bleiben erhalten.`, 'Löschen', async () => { await api('DELETE', '/keys/' + k.access); p.reload(); }), 'small danger')]]),
     'Noch kein Schlüssel vorhanden.')));
@@ -260,6 +263,7 @@ const profiles = { wsb: 'Windows Server Backup', generic: 'Allgemeine Dateisiche
 const reason = { auto: 'nach Sicherungsende', forced: 'erzwungen nach 24 Stunden', daily: 'täglich', manual: 'manuell' };
 
 export async function shares(p) {
+  smbHost = (await get('/status').then(target)).name;
   if (p.args[0]) return share(p, p.args[0]);
   const [ss, rs] = await Promise.all([get('/shares'), get('/recoveries')]);
   const w = can('storage');
@@ -288,12 +292,10 @@ function editShare(p, s) {
     const d = { share: { name: s ? s.name : f.get('name'), profile: f.get('profile'), retention_days: Number(f.get('retention_days')), idle_minutes: Number(f.get('idle_minutes')), daily_at: f.get('daily_at') || '', quota: quota(f.get('quota')), hosts_allow: f.get('hosts').split(/[\s,;]+/).filter(Boolean), honeypot: f.has('honeypot'), disabled: f.has('disabled') } };
     if (f.get('password')) d.password = f.get('password');
     if (s) { await api('PATCH', '/shares/' + s.name, d); return; }
-    return { ...await api('POST', '/shares', d), name: d.share.name };
+    return { ...await api('POST', '/shares', d), name: d.share.name, profile: d.share.profile };
   } }).then(async (r) => {
     if (r?.password) {
-      await dialog('Freigabe ist bereit', [h('p', null, 'In Windows Server Backup als „Freigegebener Netzwerkordner“ eintragen. Das Kennwort wird nur jetzt angezeigt.'),
-        secret('Pfad', `\\\\${host()}\\${r.name}`), secret('Benutzer', r.user), secret('Kennwort', r.password),
-        h('p', { class: 'small dim' }, 'Oder auf der Kommandozeile:'), h('code', null, `wbadmin start backup -backupTarget:\\\\${host()}\\${r.name} -allCritical -systemState -vssFull -user:${r.user} -password:<Kennwort> -quiet`)]);
+      await shareReady(r, host());
     }
     if (r) p.reload();
   });
@@ -389,7 +391,7 @@ export async function users(p) {
 // --- system ---
 export async function system(p) {
   const priv = can('security', 'auditor'), sec = can('security');
-  const [st, n, t, a] = await Promise.all([get('/status'), get('/network'), get('/tls'), priv ? get('/alerts/config') : null]);
+  const [st, n, t, a, s3] = await Promise.all([get('/status'), get('/network'), get('/tls'), priv ? get('/alerts/config') : null, get('/s3/settings')]);
   const { clock, update } = st.system;
   const prog = h('p', { class: 'dim' });
   const file = h('input', { type: 'file', accept: '.immuti', onchange: async () => {
@@ -409,8 +411,10 @@ export async function system(p) {
     panel('Netzwerk', can('storage') && btn('Ändern', () => network(p, n), 'small'),
       h('dl', { class: 'kv' }, h('dt', null, 'Hostname'), h('dd', null, n.config.hostname), h('dt', null, 'Aufteilung'), h('dd', null, n.config.links?.length > 1 ? 'Management und Backup-Daten getrennt' : 'gemeinsames Netz')),
       table(['Schnittstelle', 'Link', 'Adressen', 'MAC'], n.interfaces.map((i) => [i.name, i.up ? tag('good', i.speed > 0 ? num(i.speed / 1000, 1) + ' Gbit/s' : 'aktiv') : tag('', 'kein Link'), i.addrs.join(', '), h('code', null, i.mac)]), 'Keine Schnittstellen.')),
-    panel('TLS-Zertifikat', sec && btn('Ersetzen', () => dialog('Zertifikat ersetzen', [field('Zertifikat mit Zwischenzertifikaten (PEM)', h('textarea', { name: 'cert', required: true })), field('Privater Schlüssel (PEM)', h('textarea', { name: 'key', required: true }))], { submit: async (f) => { await api('PUT', '/tls', Object.fromEntries(f)); toast('Zertifikat ersetzt'); p.reload(); } }), 'small'),
-      h('dl', { class: 'kv' }, h('dt', null, 'Ausgestellt für'), h('dd', null, t.subject), h('dt', null, 'Gültig bis'), h('dd', null, day(t.not_after)), h('dt', null, 'Art'), h('dd', null, t.self_signed ? 'Selbst signiert' : 'Von einer Zertifizierungsstelle'), h('dt', null, 'SHA-256'), h('dd', null, h('code', null, t.sha256)))),
+    panel('S3-Verschlüsselung', sec && btn(s3.tls12 ? 'TLS 1.2 abschalten' : 'TLS 1.2 zulassen', () => tls12(s3.tls12, p.reload), 'small'),
+      h('p', null, s3.tls12 ? 'S3 nimmt TLS 1.3 und TLS 1.2 an.' : 'S3 nimmt nur TLS 1.3 an. Programme auf Windows Server 2019, Windows 10 oder älter brauchen TLS 1.2.')),
+    panel('TLS-Zertifikat', [btn('Herunterladen', () => saveCert(t), 'small'), sec && t.self_signed && btn('Neu ausstellen', () => renewCert(t.names.filter((x) => x !== 'localhost'), p.reload), 'small'), sec && btn('Ersetzen', () => dialog('Zertifikat ersetzen', [field('Zertifikat mit Zwischenzertifikaten (PEM)', h('textarea', { name: 'cert', required: true })), field('Privater Schlüssel (PEM)', h('textarea', { name: 'key', required: true }))], { submit: async (f) => { await api('PUT', '/tls', Object.fromEntries(f)); toast('Zertifikat ersetzt'); p.reload(); } }), 'small')],
+      h('dl', { class: 'kv' }, h('dt', null, 'Ausgestellt für'), h('dd', null, [...t.names, ...t.ips].join(', ') || t.subject), h('dt', null, 'Gültig bis'), h('dd', null, day(t.not_after)), h('dt', null, 'Art'), h('dd', null, t.self_signed ? 'Selbst signiert' : 'Von einer Zertifizierungsstelle'), h('dt', null, 'SHA-256'), h('dd', null, h('code', null, t.sha256)))),
     a && panel('Alarmierung', sec && [btn('Test senden', async () => { try { const r = await api('POST', '/alerts/test'); const e = Object.entries(r); toast(e.length ? e.map(([k, v]) => `${k}: ${v === 'ok' ? 'gesendet' : v}`).join(', ') : 'Es ist noch kein Ziel eingerichtet', e.some((x) => x[1] !== 'ok')); } catch (e) { toast(e.message, true); } }, 'small'), btn('Ändern', () => alerting(p, a), 'small')],
       h('dl', { class: 'kv' }, h('dt', null, 'Speicherwarnung'), h('dd', null, `ab ${a.capacity_warn} %, kritisch ab ${a.capacity_crit} %`), h('dt', null, 'Syslog'), h('dd', null, a.syslog.addr ? `${a.syslog.addr} (${a.syslog.proto})` : 'nicht eingerichtet'), h('dt', null, 'Webhook'), h('dd', null, a.webhook.url || 'nicht eingerichtet'), h('dt', null, 'E-Mail'), h('dd', null, a.mail.host ? `an ${a.mail.to}` : 'nicht eingerichtet'))));
 }

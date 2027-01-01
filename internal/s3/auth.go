@@ -26,6 +26,7 @@ type Key struct {
 	Buckets     []string  `json:"buckets"` // names, or "*"
 	Perm        string    `json:"perm"`    // readwrite, readonly, writeonly
 	AllowCreate bool      `json:"allow_create"`
+	NoPurge     bool      `json:"no_purge,omitempty"` // deleting only hides objects, old versions stay
 	Disabled    bool      `json:"disabled"`
 	Honeypot    bool      `json:"honeypot,omitempty"`
 	Expires     time.Time `json:"expires,omitzero"`

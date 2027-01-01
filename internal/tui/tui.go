@@ -110,6 +110,9 @@ func (u *ui) status() {
 		if st.Clock.Synced {
 			sync = "NTS bestätigt"
 		}
+		if st.Notice != "" {
+			b.WriteString("  *** " + st.Notice + " ***\n\n")
+		}
 		fmt.Fprintf(&b, "  Version    %s (Slot %s)\n  Hostname   %s\n  Speicher   %s\n  Zeit       %s UTC, %s\n", st.Version, strings.ToUpper(st.Update.Slot), st.Hostname, pool,
 			st.Clock.Trusted.UTC().Format("2006-01-02 15:04:05"), sync)
 	}

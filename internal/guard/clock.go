@@ -164,9 +164,9 @@ func (c *Clock) tick(queryNTS bool) {
 			diff := wall.Sub(c.nowLocked())
 			switch {
 			case !c.anchored:
-				if diff > 0 {
-					c.base, c.bootAt = wall, boot
-				}
+				// Also backwards: a hardware clock set to local time may have been
+				// ahead at the first start. Going back only lengthens retention.
+				c.base, c.bootAt = wall, boot
 				c.anchored = true
 				c.offset, c.haveOff = off, true
 				c.event("info", "Vertrauenszeit durch NTS bestätigt", map[string]any{"correction_seconds": int64(diff.Seconds())})

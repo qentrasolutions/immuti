@@ -301,5 +301,6 @@ type SystemStatus struct {
 	Update   UpdateStatus `json:"update"`
 	Dev      bool         `json:"dev"`
 	Uptime   int64        `json:"uptime"`
-	WORM     bool         `json:"worm"` // the self-test passed on the open pool
+	Notice   string       `json:"notice,omitempty"` // marks builds that are not for production
+	WORM     bool         `json:"worm"`             // the self-test passed on the open pool
 }

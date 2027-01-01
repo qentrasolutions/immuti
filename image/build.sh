@@ -7,6 +7,7 @@
 #   FIRMWARE=0        leave out linux-firmware (virtual machines only)
 #   SB_KEY, SB_CERT   sign for UEFI Secure Boot with this key and certificate
 #   MIRROR            Ubuntu mirror
+#   NOTICE            text shown on both consoles, marks builds not meant for production
 #   TEST_HOOK         script run on the root filesystem; for automated tests only
 #
 # Needs root on Ubuntu 24.04 with: debootstrap squashfs-tools cryptsetup-bin
@@ -65,6 +66,7 @@ unmounts
 cp -a --no-preserve=ownership "$HERE/files/." "$R/"
 mkdir -p "$R/usr/share/immuti" "$R/immuti" "$R/efi"
 "$R/usr/bin/immuti" keygen -check "$KEY" >"$R/usr/share/immuti/update.pub"
+if [ -n "${NOTICE:-}" ]; then echo "$NOTICE" >"$R/usr/share/immuti/notice"; fi
 chroot "$R" groupadd -g 990 immuti
 chroot "$R" useradd -u 990 -g 990 -r -d /nonexistent -s /usr/sbin/nologin immuti
 sed -i -E 's/^(passwd|group|shadow):.*/\1: files extrausers systemd/' "$R/etc/nsswitch.conf"

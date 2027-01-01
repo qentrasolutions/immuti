@@ -223,6 +223,26 @@ func TestClockAfterReboot(t *testing.T) {
 	}
 }
 
+// A hardware clock in local time is one or two hours ahead at the first start.
+func TestClockLocalTimeAtFirstStart(t *testing.T) {
+	real := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	f := &fakeTime{boot: time.Minute, wall: real.Add(2 * time.Hour)}
+	c := newTestClock(t, f, filepath.Join(t.TempDir(), "clock"))
+	c.tick(true)
+	f.pass(time.Second)
+	f.wall = real.Add(time.Second) // chrony's first step
+	f.ntp = ChronyState{Synced: true, RefTime: f.wall, LastOffset: -2 * time.Hour}
+	c.tick(true)
+	for i := 0; i < 20; i++ {
+		f.pass(time.Second)
+		f.sync()
+		c.tick(i%10 == 0)
+	}
+	if !c.anchored || c.viol != 0 || abs(c.Now().Sub(real)) > time.Minute || abs(f.wall.Sub(real)) > time.Minute {
+		t.Errorf("anchored %v, violations %d, trusted %v, wall %v", c.anchored, c.viol, c.Now(), f.wall)
+	}
+}
+
 func TestClockStepAfterSyncBeforeAnchor(t *testing.T) {
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	f := &fakeTime{boot: time.Minute, wall: start}

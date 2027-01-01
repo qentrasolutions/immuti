@@ -1,5 +1,6 @@
 import { h, fill, api, get, toast, btn, field, input } from './lib.js';
 import * as pages from './pages.js';
+import { connect } from './connect.js';
 
 const root = document.getElementById('root');
 export const state = { me: null, status: null };
@@ -8,6 +9,7 @@ let timer, current;
 const nav = [
   ['uebersicht', 'Übersicht', pages.overview],
   ['speicher', 'Speicher', pages.storage],
+  ['anbinden', 'Programm anbinden', connect, ['storage']],
   ['buckets', 'S3-Buckets', pages.buckets],
   ['schluessel', 'S3-Schlüssel', pages.keys, ['storage', 'security']],
   ['freigaben', 'SMB-Freigaben', pages.shares],

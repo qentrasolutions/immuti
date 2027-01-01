@@ -26,11 +26,15 @@ Das Produktions-Image ohne Testzugang startet, bietet auf der zweiten seriellen 
 SMB-Prüfungen ebenfalls. Die Prüfungen mit Root-Befehlen, Plattenausfall und Updates liefen auf Test-Images mit zusätzlicher Root-Shell;
 danach kamen nur noch Anzeigetexte und die Fehlermeldung bei falschem Wiederherstellungsschlüssel dazu.
 
+**Version 1.1.0 (01.01.2027):** Geführte Einrichtung, TLS 1.2 auf Wunsch, Zertifikat und Aufräumen alter Versionen sind dazugekommen.
+Im fertigen Image in QEMU bestand `connect_test.py` alle 17 Prüfungen, darunter Restic 0.20.0 und Kopia 0.23.1. Das Aufräumen nach
+Fristende prüft ein Go-Test mit vorgestellter Uhr. Die übrigen Abnahmeprüfungen wurden mit 1.1.0 nicht wiederholt.
+
 ## Anforderungen
 
 | Nr. | Stand |
 |---|---|
-| F-01 S3-API, TLS 1.3, Multipart | Umgesetzt und geprüft. Nur Pfad-Adressierung, keine Lifecycle- und Bucket-Policies |
+| F-01 S3-API, TLS 1.3, Multipart | Umgesetzt und geprüft. TLS 1.2 in der Konsole zuschaltbar. Nur Pfad-Adressierung, keine Bucket-Policies; statt Lifecycle-Regeln eine feste Frist je Bucket für alte Versionen |
 | F-02, F-03 Object Lock, sofort gesperrt | Umgesetzt und geprüft, auch Abbruch während des Schreibens |
 | F-04 Buckets und Schlüssel je Mandant | Umgesetzt und geprüft. Der Mandant ist ein Ordnungsmerkmal, getrennt wird über Schlüssel und Bucket |
 | F-05 Veeam SOSAPI | Umgesetzt nach öffentlich bekanntem Format, nicht mit Veeam geprüft |
@@ -48,7 +52,7 @@ danach kamen nur noch Anzeigetexte und die Fehlermeldung bei falschem Wiederhers
 | F-16 RAIDZ2/3, Selbstheilung, Hot-Spare | Umgesetzt. RAIDZ2 und Spare geprüft, RAIDZ3 nicht |
 | F-17 Köder (KANN) | Umgesetzt für Buckets und Freigaben, für Buckets geprüft |
 | 1,0 GB/s je Knoten | **Ungeprüft**, braucht echte Hardware. `test/perf_test.py` misst es |
-| Verschlüsselung | AES-256-GCM im Pool, TLS 1.3, SMB3-Verschlüsselung erzwungen. TPM-Versiegelung ungeprüft |
+| Verschlüsselung | AES-256-GCM im Pool, TLS 1.3 (S3 auf Wunsch auch 1.2), SMB3-Verschlüsselung erzwungen. TPM-Versiegelung ungeprüft |
 | Einrichtung in 15 min | Pool und Administrator über die API in 15 s. Das Aufspielen auf echte Hardware kommt dazu |
 | DSGVO, NIS2, ISO 27001 | Technische Grundlagen vorhanden (Protokoll, Rollen, Verschlüsselung). Eine Bewertung oder Zertifizierung ist nicht erfolgt |
 
@@ -69,6 +73,7 @@ schreiben und kopieren, oder ein iSCSI-Ziel ergänzen.
 
 ### Veeam
 
+0. **Programm anbinden** in der Konsole durchlaufen, bei Veeam auf Windows Server 2019 vorher TLS 1.2 zulassen.
 1. Backup-Job mit Unveränderbarkeit gegen einen Bucket, Regel „Ältere löschen“ und GFS über mehrere Zyklen.
 2. „Aus Datenträger löschen“ für einen gesperrten Punkt. Erwartet: Fehlermeldung in Veeam.
 3. Vollständige Wiederherstellung einer VM. SOSAPI: Kapazität wird in Veeam angezeigt.

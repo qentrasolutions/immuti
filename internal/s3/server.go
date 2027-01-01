@@ -507,7 +507,30 @@ func SetDefaultRetention(b *Bucket, mode string, days int, years bool) error {
 	return nil
 }
 
+// SetKeepDays validates and stores the automatic purge of old versions.
+func SetKeepDays(b *Bucket, days int) error {
+	if days < 0 || days > 36500 {
+		return errInvalidArg("keep_days must be between 0 and 36500")
+	}
+	if days > 0 && !b.ObjectLock {
+		return errInvalidReq("Bucket is missing Object Lock Configuration")
+	}
+	b.KeepDays = days
+	return nil
+}
+
+var errPurge = &apiErr{403, "AccessDenied", "This key may not permanently delete object versions"}
+
+// mayDelete reports whether the key may delete this version. Without the right
+// to purge, a delete may only add a marker.
+func (r *req) mayDelete(id string) bool {
+	return !r.a.key.NoPurge || (id == "" && r.b.Versioning == "Enabled")
+}
+
 func (s *Server) bucketOp(r *req) error {
+	if r.a.key.NoPurge && (r.Method == "PUT" || r.Method == "DELETE") {
+		return errAccess("This key may not change the bucket configuration")
+	}
 	switch r.Method {
 	case "HEAD":
 		r.w.Header().Set("X-Amz-Bucket-Region", s.Region)
@@ -970,6 +993,10 @@ func (s *Server) deleteObjects(r *req) error {
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
+			if !r.mayDelete(o.VersionId) {
+				rs[i].f = &failed{o.Key, o.VersionId, errPurge.code, errPurge.msg}
+				return
+			}
 			v, err := s.Store.Delete(r.b, o.Key, o.VersionId, r.a.key.Access)
 			if err != nil && !errors.Is(err, ErrNoKey) && !errors.Is(err, ErrNoVersion) {
 				e := toAPI(err)

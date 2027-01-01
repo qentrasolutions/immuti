@@ -80,7 +80,8 @@ type State struct {
 	Keys     []*s3.Key   `json:"keys"`
 	Tokens   []*Token    `json:"tokens"`
 	Alerts   AlertConfig `json:"alerts"`
-	LastSent int64       `json:"last_sent"` // audit sequence already forwarded
+	S3TLS12  bool        `json:"s3_tls12,omitempty"` // also accept TLS 1.2 on the S3 port
+	LastSent int64       `json:"last_sent"`          // audit sequence already forwarded
 }
 
 type stateStore struct {
